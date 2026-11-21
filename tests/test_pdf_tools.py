@@ -700,3 +700,25 @@ def test_batch_compress_rejects_bad_folders(api, tmp_path):
     assert not api.batch_compress(str(tmp_path / "nope"), str(tmp_path))["ok"]
     empty = tmp_path / "empty"; empty.mkdir()
     assert not api.batch_compress(str(empty), str(tmp_path))["ok"]
+
+
+def test_extract_embedded_images(api, tmp_path):
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 64, 64), False)
+    pix.set_rect(pix.irect, (200, 30, 30))
+    doc = fitz.open()
+    for _ in range(2):   # same image on two pages -> saved once
+        page = doc.new_page()
+        page.insert_image(fitz.Rect(50, 50, 150, 150), pixmap=pix)
+    doc.new_page()
+    src = tmp_path / "img.pdf"
+    doc.save(str(src)); doc.close()
+    out = tmp_path / "out"; out.mkdir()
+    assert api.open_pdf_for_editor(str(src))["ok"]
+    pages = [{"src": str(src), "orig_idx": i, "rotation": 0} for i in range(3)]
+    res = api.extract_embedded_images(pages, str(out), "doc")
+    assert res["ok"] and res["count"] == 1
+    files = list(out.iterdir())
+    assert len(files) == 1 and files[0].name.startswith("doc_p001_1.")
+    # no images / bad folder
+    assert not api.extract_embedded_images(pages[2:], str(out), "doc")["ok"]
+    assert not api.extract_embedded_images(pages, str(tmp_path / "nope"))["ok"]

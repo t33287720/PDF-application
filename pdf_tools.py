@@ -802,6 +802,44 @@ class API:
         except Exception as e:
             return {"ok": False, "msg": str(e)}
 
+    def extract_embedded_images(self, pages, folder, prefix=""):
+        """Save the images embedded in the given pages as-is (original format,
+        no re-rendering) to <folder>/<prefix>_p003_1.<ext>, never overwriting.
+        An image used on several pages is saved once; tiny (<16 px) ones are skipped."""
+        try:
+            if not pages:
+                return {"ok": False, "msg": "沒有頁面可擷取！"}
+            if not os.path.isdir(folder):
+                return {"ok": False, "msg": f"資料夾不存在：{folder}"}
+            prefix = _safe_prefix(prefix, "image")
+            seen, count = set(), 0
+            with self._lock:
+                doc = self._build_doc(pages, {})
+                try:
+                    for pno, page in enumerate(doc, start=1):
+                        n = 0
+                        for img in page.get_images(full=True):
+                            xref = img[0]
+                            if xref in seen:
+                                continue
+                            seen.add(xref)
+                            info = doc.extract_image(xref)
+                            if not info or min(info.get("width", 0), info.get("height", 0)) < 16:
+                                continue
+                            n += 1
+                            ext = _safe_prefix(info.get("ext") or "png", "png")
+                            path = _unique_path(os.path.join(folder, f"{prefix}_p{pno:03d}_{n}.{ext}"))
+                            with open(path, "wb") as f:
+                                f.write(info["image"])
+                            count += 1
+                finally:
+                    doc.close()
+            if not count:
+                return {"ok": False, "msg": "這些頁面沒有可擷取的內嵌圖片"}
+            return {"ok": True, "count": count, "msg": f"已擷取 {count} 張圖片到：{folder}"}
+        except Exception as e:
+            return {"ok": False, "msg": str(e)}
+
     def export_text(self, pages, path):
         """Write the embedded text of the given pages to a UTF-8 .txt file,
         each page headed by a separator line carrying its number."""

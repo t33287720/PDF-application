@@ -1501,6 +1501,22 @@ async function exportText() {
   showToast(res.msg, res.ok);
 }
 
+async function extractImages() {
+  const live = editorPages.filter(p => !p.deleted);
+  const selected = live.filter(p => p.selected);
+  const pages = selected.length ? selected : live;
+  if (!pages.length) { showToast('沒有頁面可擷取！', false); return; }
+
+  const folder = await pywebview.api.browse_folder();
+  if (!folder) return;
+
+  setStatus(`擷取 ${pages.length} 頁的內嵌圖片中…`, true);
+  const res = await pywebview.api.extract_embedded_images(buildPageList(pages), folder, exportPrefix(pages))
+    || { ok: false, msg: '發生未知錯誤' };
+  setStatus(res.msg, res.ok);
+  showToast(res.msg, res.ok);
+}
+
 async function extractSelected() {
   const selected = editorPages.filter(p => !p.deleted && p.selected);
   if (!selected.length) { showToast('請先選取要擷取的頁面！', false); return; }
