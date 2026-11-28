@@ -1311,11 +1311,22 @@ function parseRanges(text, total) {
   return { groups };
 }
 
-// Page index groups for the chosen mode, or { error }
-function splitGroups() {
+// Page index groups for the chosen mode, or { error }. Bookmark mode also
+// returns `names` (one file name per group) and asks the backend for the ranges.
+async function splitGroups() {
   const total = editorPages.filter(p => !p.deleted).length;
   const mode  = document.querySelector('input[name="split-mode"]:checked').value;
   if (mode === 'ranges') return parseRanges(document.getElementById('split-ranges').value, total);
+  if (mode === 'bookmark') {
+    const order = new Map(editorPages.filter(p => !p.deleted).map((p, i) => [p, i + 1]));
+    const entries = visibleBookmarks().map(b => ({ level: b.level, title: b.title, page: order.get(b.page) }));
+    const res = await pywebview.api.plan_bookmark_split(entries, total, document.getElementById('split-level').value);
+    if (!res || !res.ok) return { error: res ? res.msg : '發生未知錯誤' };
+    return {
+      groups: res.groups.map(g => Array.from({ length: g.last - g.first + 1 }, (_, k) => g.first - 1 + k)),
+      names:  res.groups.map(g => g.name),
+    };
+  }
   const size = mode === 'single' ? 1 : parseInt(document.getElementById('split-every').value, 10);
   if (!(size >= 1)) return { error: '頁數必須是 1 以上的整數' };
   const groups = [];
@@ -1325,8 +1336,11 @@ function splitGroups() {
   return { groups };
 }
 
-function updateSplitSummary() {
-  const res = splitGroups();
+let splitSummaryToken = 0;
+async function updateSplitSummary() {
+  const token = ++splitSummaryToken;
+  const res = await splitGroups();
+  if (token !== splitSummaryToken) return;   // a newer update is running
   const summary = document.getElementById('split-summary');
   summary.textContent = res.error || `將產生 ${res.groups.length} 個檔案`;
   summary.classList.toggle('err', !!res.error);
@@ -1342,12 +1356,15 @@ document.getElementById('split-modal').addEventListener('change', updateSplitSum
 document.getElementById('split-ranges').addEventListener('focus', () => {
   document.querySelector('input[name="split-mode"][value="ranges"]').checked = true;
 });
+document.getElementById('split-level').addEventListener('focus', () => {
+  document.querySelector('input[name="split-mode"][value="bookmark"]').checked = true;
+});
 document.getElementById('split-every').addEventListener('focus', () => {
   document.querySelector('input[name="split-mode"][value="every"]').checked = true;
 });
 
 async function runSplit() {
-  const res = splitGroups();
+  const res = await splitGroups();
   if (res.error) return;
   const options = getOutputOptions();
   if (!options) { closeSplit(); openOptions(); return; }
@@ -1357,10 +1374,10 @@ async function runSplit() {
 
   const visible = editorPages.filter(p => !p.deleted);
   const prefix  = exportPrefix(visible);
-  const groups  = res.groups.map(idx => {
+  const groups  = res.groups.map((idx, n) => {
     const first = idx[0] + 1, last = idx[idx.length - 1] + 1;
     return {
-      name:  `${prefix}_${first === last ? first : `${first}-${last}`}`,
+      name:  res.names ? res.names[n] : `${prefix}_${first === last ? first : `${first}-${last}`}`,
       pages: buildPageList(idx.map(i => visible[i])),
     };
   });

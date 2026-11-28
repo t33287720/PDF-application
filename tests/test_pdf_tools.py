@@ -722,3 +722,27 @@ def test_extract_embedded_images(api, tmp_path):
     # no images / bad folder
     assert not api.extract_embedded_images(pages[2:], str(out), "doc")["ok"]
     assert not api.extract_embedded_images(pages, str(tmp_path / "nope"))["ok"]
+
+
+def test_bookmark_split_groups():
+    bm = lambda lvl, t, p: {"level": lvl, "title": t, "page": p}
+    entries = [bm(2, "1.1", 3), bm(1, "第一章", 2), bm(1, "重複同頁", 2),
+               bm(1, "第二章", 6), bm(2, "2.1", 8), bm(1, "超出", 99)]
+    g = pdf_tools._bookmark_groups(entries, 10, level=1)
+    # cover (page 1) joins chapter 1; same-page bookmark ignored; out-of-range dropped
+    assert g == [{"name": "01_第一章", "first": 1, "last": 5},
+                 {"name": "02_第二章", "first": 6, "last": 10}]
+    g2 = pdf_tools._bookmark_groups(entries, 10, level=2)
+    assert [(x["first"], x["last"]) for x in g2] == [(1, 2), (3, 5), (6, 7), (8, 10)]
+    assert pdf_tools._bookmark_groups([], 10) == []
+
+
+def test_clean_title_and_plan(api):
+    assert pdf_tools._clean_title('a/b:c*?"<>|d. ') == "abcd"
+    assert pdf_tools._clean_title("CON") == "_CON"
+    assert len(pdf_tools._clean_title("x" * 200)) == 60
+    g = pdf_tools._bookmark_groups([{"level": 1, "title": "???", "page": 1}], 3)
+    assert g[0]["name"] == "01"
+    res = api.plan_bookmark_split([], 5, 1)
+    assert not res["ok"]
+    assert api.plan_bookmark_split([{"level": 1, "title": "A", "page": 1}], 5, 1)["ok"]

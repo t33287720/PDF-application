@@ -125,6 +125,43 @@ def _safe_prefix(name, default="page"):
     return name or default
 
 
+_WIN_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
+                 *(f"LPT{i}" for i in range(1, 10))}
+
+
+def _clean_title(title, max_len=60):
+    """A bookmark title made safe as a file name: no illegal / control
+    characters, no trailing dots or spaces, no Windows reserved names, and
+    no longer than `max_len` characters. May return an empty string."""
+    name = "".join(c for c in str(title or "") if c not in '\\/:*?"<>|' and ord(c) >= 32)
+    name = " ".join(name.split())[:max_len].strip(" .")
+    return f"_{name}" if name.upper() in _WIN_RESERVED else name
+
+
+def _bookmark_groups(entries, total, level=1):
+    """Chapter ranges from bookmarks. entries: [{level, title, page}] with
+    1-based page positions among the `total` pages being exported. Bookmarks of
+    level <= `level` start a chapter that runs to the page before the next one;
+    when several start on the same page only the first counts, and pages before
+    the first bookmark (cover) join the first chapter. Returns
+    [{name, first, last}] (1-based, inclusive) named "01_<title>"."""
+    starts = {}
+    for e in sorted((e for e in entries
+                     if 1 <= e["level"] <= level and 1 <= e["page"] <= total),
+                    key=lambda e: e["page"]):
+        starts.setdefault(e["page"], e["title"])
+    pages = sorted(starts)
+    width = max(2, len(str(len(pages))))
+    groups = []
+    for i, first in enumerate(pages):
+        last = pages[i + 1] - 1 if i + 1 < len(pages) else total
+        title = _clean_title(starts[first])
+        seq = str(i + 1).zfill(width)
+        groups.append({"name": f"{seq}_{title}" if title else seq,
+                       "first": 1 if i == 0 else first, "last": last})
+    return groups
+
+
 def _page_runs(pages):
     """Group pages into [src, first, last] runs of ascending consecutive indices.
     A blank page is a run of its own: [None, width, height]."""
@@ -749,6 +786,16 @@ class API:
             if cancelled:
                 msg += "（已取消）"
             return {"ok": True, "results": results, "saved": saved, "cancelled": cancelled, "msg": msg}
+        except Exception as e:
+            return {"ok": False, "msg": str(e)}
+
+    def plan_bookmark_split(self, entries, total, level=1):
+        """Chapter groups for splitting by bookmark (see `_bookmark_groups`)."""
+        try:
+            groups = _bookmark_groups(entries or [], int(total), int(level))
+            if not groups:
+                return {"ok": False, "msg": "找不到可用的書籤"}
+            return {"ok": True, "groups": groups}
         except Exception as e:
             return {"ok": False, "msg": str(e)}
 

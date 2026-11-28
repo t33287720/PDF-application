@@ -222,6 +222,9 @@
         <label class="opt-toggle"><input type="radio" name="split-mode" value="every">
           每 <input type="number" id="split-every" class="opt-input opt-num" value="2" min="1"> 頁一個檔案</label>
         <label class="opt-toggle"><input type="radio" name="split-mode" value="single"> 每頁一個檔案</label>
+        <label class="opt-toggle"><input type="radio" name="split-mode" value="bookmark">
+          依書籤章節，每章一個檔案（第
+          <select id="split-level" class="opt-input"><option value="1">1</option><option value="2">2</option></select> 層）</label>
       </section>
       <p class="split-summary" id="split-summary"></p>
       <div class="modal-btns">
