@@ -622,6 +622,13 @@ input[type="range"]:focus-visible {
 .stamp-stage #stamp-page { max-width: 100%; max-height: 40vh; display: block; }
 .stamp-stage #stamp-overlay { position: absolute; transform: translate(-50%, -50%); pointer-events: none; }
 
+/* Text box placement preview */
+#textbox-text { width: 100%; box-sizing: border-box; font: inherit; padding: 6px 8px; resize: vertical; }
+#textbox-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+#textbox-layer .tb { position: absolute; white-space: pre; line-height: 1.25; transform: translateY(-0.625em); }
+#textbox-layer .tb.ghost { opacity: 0.45; }
+#textbox-layer .tb.draft { outline: 1px dashed #2f80ed; }
+
 /* 最近開啟 */
 .recent-menu {
   position: absolute; z-index: 50; margin-top: 4px; min-width: 240px; max-width: 360px;

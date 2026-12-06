@@ -41,6 +41,7 @@
       <button class="btn-tool" onclick="interleaveDuplex()" title="雙面掃描：前半為正面、後半為反面（倒序），交錯合併成正確頁序">交錯合併</button>
       <button class="btn-tool" onclick="openCrop()" title="裁掉選取頁（或全部頁）的邊緣">✂ 裁切</button>
       <button class="btn-tool" onclick="openStamp()" title="在選取頁（或全部頁）蓋上簽名或印章圖片">🖋 蓋章</button>
+      <button class="btn-tool" onclick="openTextbox()" title="在選取頁（或全部頁）加上文字框，可填表單或加註記">🅃 文字框</button>
       <button class="btn-tool danger" onclick="editorDeleteSelected()" title="刪除選取頁 (Delete)">✕ 刪除</button>
       <button class="btn-tool" onclick="openBookmarks()" title="新增、改名、刪除書籤（目錄）">🔖 書籤</button>
       <button class="btn-tool" onclick="duplicatePages()" title="複製選取頁，副本緊接在原頁之後 (Ctrl+D)">⧉ 複製頁面</button>
@@ -295,6 +296,36 @@
       <div class="modal-btns">
         <button class="btn-tool" onclick="closeCrop()">取消</button>
         <button class="btn-primary" onclick="applyCrop()">套用</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Text box -->
+  <div id="textbox-modal" class="modal-overlay">
+    <div class="modal-box options-box" role="dialog" aria-modal="true" aria-labelledby="textbox-modal-title">
+      <h3 id="textbox-modal-title">加文字框</h3>
+      <p class="opt-hint">文字會直接寫入頁面（儲存後無法修改，儲存前可用 Ctrl+Z 復原）；不能編輯原本 PDF 內的文字。可輸入中文，按 Enter 換行。</p>
+      <section class="opt-section">
+        <textarea id="textbox-text" rows="3" maxlength="2000" placeholder="輸入要加在頁面上的文字"></textarea>
+      </section>
+      <section class="opt-section">
+        <label class="opt-toggle">字級 <input type="range" id="textbox-size" min="1" max="10" step="0.5" value="3"> <span class="opt-num-label" id="textbox-size-val"></span></label>
+        <label class="opt-toggle">顏色 <input type="color" id="textbox-color" value="#000000"></label>
+      </section>
+      <section class="opt-section">
+        <label class="opt-toggle"><input type="radio" name="textbox-target" value="selected" checked> 選取的頁面</label>
+        <label class="opt-toggle"><input type="radio" name="textbox-target" value="all"> 全部頁面</label>
+      </section>
+      <p class="opt-hint">在下方預覽上點一下，決定文字左端的位置（以第一個套用頁為準，其他頁以相同的相對位置加上）。淡色字是該頁已加的文字框。</p>
+      <div class="stamp-stage" id="textbox-stage">
+        <img id="textbox-page" alt="頁面預覽">
+        <div id="textbox-layer"></div>
+      </div>
+      <p class="split-summary" id="textbox-summary"></p>
+      <div class="modal-btns">
+        <button class="btn-tool" onclick="clearTextboxes()" title="移除套用頁上所有文字框">清除文字框</button>
+        <button class="btn-tool" onclick="closeTextbox()">取消</button>
+        <button class="btn-primary" onclick="applyTextbox()">加入</button>
       </div>
     </div>
   </div>

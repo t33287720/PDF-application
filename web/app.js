@@ -135,6 +135,7 @@ function askPassword(msg) {
 // [{srcFile, srcName, srcOrig, origIndex, size, aspect, b64, rotation, crop, selected, deleted, blank?}]
 // crop: null or [left, top, right, bottom] in pt, relative to the page before rotation
 // stamp: null or {path, b64, x, y, width, opacity} (x, y = centre, width: fractions of the displayed page)
+// textboxes: [{text, x, y, size, color}] (x = left edge, y = centre of the first line, size = font size; all fractions of the displayed page width / height). Treated as immutable: replace the array, never edit it (page copies share it)
 let editorPages = [];
 let dragSrcPage = null;
 let selectAnchor = null;  // last clicked page, start of a Shift+click range
@@ -153,7 +154,7 @@ const redoStack = [];
 
 function snapshot() {
   return {
-    pages: editorPages.map(p => ({ page: p, rotation: p.rotation, deleted: p.deleted, crop: p.crop, stamp: p.stamp })),
+    pages: editorPages.map(p => ({ page: p, rotation: p.rotation, deleted: p.deleted, crop: p.crop, stamp: p.stamp, textboxes: p.textboxes })),
     bookmarks: bookmarks.map(b => ({ ...b })),
     bookmarksEdited,
   };
@@ -165,6 +166,7 @@ function restoreSnapshot(snap) {
     s.page.deleted  = s.deleted;
     s.page.crop     = s.crop;
     s.page.stamp    = s.stamp;
+    s.page.textboxes = s.textboxes;
     syncAspect(s.page);
     return s.page;
   });
@@ -318,6 +320,7 @@ async function loadPdf(path, append) {
     rotation:  0,
     crop:      null,
     stamp:     null,
+    textboxes: [],
     selected:  false,
     deleted:   false,
     id:        nextPageId++,
@@ -695,7 +698,7 @@ function updateThumb(page, displayIdx, srcName) {
   const shown = page.crop ? page.cropSrc : page.b64;
   if (shown && img.getAttribute('src') !== shown) img.src = shown;
   const badge = div.querySelector('.rotation-badge');
-  badge.textContent = [page.rotation ? `↻ ${page.rotation}°` : '', page.stamp ? '🖋' : ''].filter(Boolean).join(' ');
+  badge.textContent = [page.rotation ? `↻ ${page.rotation}°` : '', page.stamp ? '🖋' : '', page.textboxes && page.textboxes.length ? '🅃' : ''].filter(Boolean).join(' ');
   badge.style.display = badge.textContent ? '' : 'none';
   img.alt = `第 ${displayIdx + 1} 頁`;
   div.querySelector('.thumb-num').textContent = displayIdx + 1;
@@ -809,7 +812,7 @@ function insertBlankPage() {
   if (ref && ref.rotation % 180) [w, h] = [h, w];
   const page = {
     blank: true, srcFile: null, origIndex: null, size: [w, h], aspect: w / h,
-    b64: null, rotation: 0, crop: null, stamp: null, selected: false, deleted: false, id: nextPageId++,
+    b64: null, rotation: 0, crop: null, stamp: null, textboxes: [], selected: false, deleted: false, id: nextPageId++,
   };
   applyEdit(() => {
     editorPages.splice(ref ? editorPages.indexOf(ref) + 1 : editorPages.length, 0, page);
@@ -1127,6 +1130,106 @@ function clearStamp() {
   showToast(`已移除 ${targets.length} 頁的蓋章`, true);
 }
 
+// ── Text boxes ────────────────────────────────────────────────────────────────
+
+setupModal('textbox-modal', closeTextbox);
+
+let textboxPos = { x: 0.1, y: 0.1 };
+
+function textboxTargets() {
+  const all = document.querySelector('input[name="textbox-target"]:checked').value === 'all';
+  return editorPages.filter(p => !p.deleted && (all || p.selected));
+}
+
+// One preview line of a text box; the font size follows the width of the preview image
+function textboxEl(box, cls) {
+  const img = document.getElementById('textbox-page');
+  const el = document.createElement('div');
+  el.className = `tb ${cls}`;
+  el.textContent = box.text;
+  el.style.left = `${box.x * 100}%`;
+  el.style.top = `${box.y * 100}%`;
+  el.style.fontSize = `${box.size * img.clientWidth}px`;
+  el.style.color = box.color;
+  return el;
+}
+
+function updateTextboxPreview() {
+  const size = Number(document.getElementById('textbox-size').value);
+  document.getElementById('textbox-size-val').textContent = `${size}%`;
+  const layer = document.getElementById('textbox-layer');
+  layer.textContent = '';
+  const first = textboxTargets()[0];
+  if (first) (first.textboxes || []).forEach(b => layer.appendChild(textboxEl(b, 'ghost')));
+  const text = document.getElementById('textbox-text').value;
+  if (text.trim()) {
+    layer.appendChild(textboxEl({
+      text, x: textboxPos.x, y: textboxPos.y, size: size / 100,
+      color: document.getElementById('textbox-color').value,
+    }, 'draft'));
+  }
+}
+
+async function refreshTextboxPage() {
+  const n = textboxTargets().length;
+  document.getElementById('textbox-summary').textContent = n
+    ? `將套用到 ${n} 頁` : '沒有可套用的頁面，請先選取頁面';
+  const first = textboxTargets()[0];
+  const img = document.getElementById('textbox-page');
+  img.onload = updateTextboxPreview;
+  img.removeAttribute('src');
+  if (first) img.src = await displayedPageImage(first);
+  updateTextboxPreview();
+}
+
+function openTextbox() {
+  const hasSelection = editorPages.some(p => p.selected && !p.deleted);
+  document.querySelector(`input[name="textbox-target"][value="${hasSelection ? 'selected' : 'all'}"]`).checked = true;
+  document.getElementById('textbox-text').value = '';
+  document.getElementById('textbox-modal').classList.add('show');
+  refreshTextboxPage();
+  document.getElementById('textbox-text').focus();
+}
+
+function closeTextbox() {
+  document.getElementById('textbox-modal').classList.remove('show');
+}
+
+document.querySelectorAll('input[name="textbox-target"]').forEach(el => el.addEventListener('change', refreshTextboxPage));
+['textbox-text', 'textbox-size', 'textbox-color'].forEach(id => document.getElementById(id).addEventListener('input', updateTextboxPreview));
+document.getElementById('textbox-stage').addEventListener('click', e => {
+  const box = document.getElementById('textbox-page').getBoundingClientRect();
+  if (!box.width) return;
+  textboxPos = {
+    x: Math.min(Math.max((e.clientX - box.left) / box.width, 0), 1),
+    y: Math.min(Math.max((e.clientY - box.top) / box.height, 0), 1),
+  };
+  updateTextboxPreview();
+});
+
+function applyTextbox() {
+  const targets = textboxTargets();
+  const text = document.getElementById('textbox-text').value;
+  if (!targets.length) { showToast('請先選取要加文字的頁面！', false); return; }
+  if (!text.trim()) { showToast('請先輸入文字', false); return; }
+  const box = {
+    text, x: textboxPos.x, y: textboxPos.y,
+    size: Number(document.getElementById('textbox-size').value) / 100,
+    color: document.getElementById('textbox-color').value,
+  };
+  closeTextbox();
+  applyEdit(() => targets.forEach(p => { p.textboxes = [...(p.textboxes || []), { ...box }]; }));
+  showToast(`已在 ${targets.length} 頁加上文字框（Ctrl+Z 可復原）`, true);
+}
+
+function clearTextboxes() {
+  const targets = textboxTargets().filter(p => p.textboxes && p.textboxes.length);
+  closeTextbox();
+  if (!targets.length) { showToast('套用頁上沒有文字框', false); return; }
+  applyEdit(() => targets.forEach(p => { p.textboxes = []; }));
+  showToast(`已清除 ${targets.length} 頁的文字框`, true);
+}
+
 // ── Page preview ──────────────────────────────────────────────────────────────
 
 let previewPage = null;
@@ -1228,8 +1331,8 @@ function stampPayload(p) {
 
 function buildPageList(pagesArr) {
   return pagesArr.map(p => p.blank
-    ? { blank: true, width: p.size[0], height: p.size[1], rotation: p.rotation, bid: p.id, stamp: stampPayload(p) }
-    : { src: p.srcFile, orig_idx: p.origIndex, rotation: p.rotation, crop: p.crop, bid: p.id, stamp: stampPayload(p) });
+    ? { blank: true, width: p.size[0], height: p.size[1], rotation: p.rotation, bid: p.id, stamp: stampPayload(p), textboxes: p.textboxes }
+    : { src: p.srcFile, orig_idx: p.origIndex, rotation: p.rotation, crop: p.crop, bid: p.id, stamp: stampPayload(p), textboxes: p.textboxes });
 }
 
 // Output options plus the edited bookmark list (omitted until edited)

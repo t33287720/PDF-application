@@ -345,6 +345,32 @@ def _add_stamp(page, stamp, cache):
     page.insert_image(rect.normalize(), pixmap=pix, rotate=page.rotation, overlay=True)
 
 
+TEXTBOX_MAX_CHARS = 2000
+
+
+def _parse_color(value, default=(0, 0, 0)):
+    """'#rrggbb' -> (r, g, b) floats in 0-1."""
+    try:
+        v = str(value).lstrip("#")
+        return tuple(int(v[i:i + 2], 16) / 255 for i in (0, 2, 4)) if len(v) == 6 else default
+    except ValueError:
+        return default
+
+
+def _add_textbox(page, box):
+    """box: {text, x, y, size, color}. x is the left edge of the text and y the vertical
+    centre of its first line, as fractions of the page as displayed (after crop and
+    rotation); size is the font size as a fraction of that page's width."""
+    text = str(box.get("text", ""))[:TEXTBOX_MAX_CHARS]
+    view = page.rect
+    fontsize = min(max(float(box["size"]), 0.005), 0.5) * view.width
+    x, y = float(box["x"]) * view.width, float(box["y"]) * view.height
+    color = _parse_color(box.get("color"))
+    for i, line in enumerate(text.split("\n")):
+        if line.strip():
+            _stamp_text(page, line, fontsize, (x, y + i * fontsize * 1.25), align="left", color=color)
+
+
 def _clean_keywords(keywords):
     return [k.strip() for k in (keywords or []) if isinstance(k, str) and k.strip()]
 
@@ -642,6 +668,13 @@ class API:
                 if p.get("stamp"):
                     _add_stamp(pg, p["stamp"], stamp_cache)
 
+            has_textbox = False
+            for pg, p in zip(new_doc, pages):
+                for box in p.get("textboxes") or []:
+                    if str(box.get("text", "")).strip():
+                        _add_textbox(pg, box)
+                        has_textbox = True
+
             watermark = options.get("watermark")
             if watermark and watermark.get("text"):
                 for pg in new_doc:
@@ -649,7 +682,7 @@ class API:
             page_numbers = options.get("page_numbers")
             if page_numbers:
                 _add_page_numbers(new_doc, page_numbers)
-            if watermark or page_numbers:
+            if watermark or page_numbers or has_textbox:
                 new_doc.subset_fonts()   # embed only the glyphs actually used
             _apply_metadata(new_doc, options)
             return new_doc
@@ -1003,7 +1036,7 @@ class API:
 
     def save_edited_pdf(self, pages, out, options=None):
         """
-        pages   : list of {src, orig_idx, rotation, crop?: [l, t, r, b] pt, stamp?: {path, x, y, width, opacity}} or {blank: true, width, height, rotation}
+        pages   : list of {src, orig_idx, rotation, crop?: [l, t, r, b] pt, stamp?: {path, x, y, width, opacity}, textboxes?: [{text, x, y, size, color}]} or {blank: true, width, height, rotation}
         out     : output path (empty = auto)
         options : {password, compress: "none" | "medium" | "high",
                    watermark: {text, size, opacity, diagonal},

@@ -746,3 +746,49 @@ def test_clean_title_and_plan(api):
     res = api.plan_bookmark_split([], 5, 1)
     assert not res["ok"]
     assert api.plan_bookmark_split([{"level": 1, "title": "A", "page": 1}], 5, 1)["ok"]
+
+
+# ── text boxes ───────────────────────────────────────────────────────────────
+
+def _words_near(path, fx, fy, tol=0.06):
+    """Words of page 1 whose box lies near (fx, fy) of the page as displayed."""
+    doc = fitz.open(path)
+    page = doc[0]
+    w, h = page.rect.width, page.rect.height
+    out = []
+    for x0, y0, x1, y1, word, *_ in page.get_text("words", sort=True):
+        # as displayed: map the unrotated word box through the rotation matrix
+        r = fitz.Rect(x0, y0, x1, y1) * page.rotation_matrix
+        if abs(r.x0 / w - fx) < tol and abs((r.y0 + r.y1) / 2 / h - fy) < tol:
+            out.append(word)
+    doc.close()
+    return out
+
+
+@pytest.mark.parametrize("src_rot", [0, 90, 180, 270])
+@pytest.mark.parametrize("edit_rot", [0, 90])
+def test_textbox_lands_at_displayed_position(api, tmp_path, src_rot, edit_rot):
+    src = make_pdf(tmp_path / "a.pdf", 1)
+    doc = fitz.open(src)
+    doc[0].set_rotation(src_rot)
+    doc.saveIncr()
+    doc.close()
+    box = {"text": "HELLO", "x": 0.6, "y": 0.8, "size": 0.05, "color": "#ff0000"}
+    page = {"src": src, "orig_idx": 0, "rotation": edit_rot, "textboxes": [box]}
+    out = str(tmp_path / "out.pdf")
+    assert api.save_edited_pdf([page], out)["ok"]
+    assert "HELLO" in _words_near(out, 0.6, 0.8)
+    assert "HELLO" not in _words_near(out, 0.1, 0.1)
+
+
+def test_textbox_chinese_and_multiline(api, tmp_path):
+    src = make_pdf(tmp_path / "a.pdf", 2)
+    box = {"text": "姓名：王小明\n日期 2026/10/01", "x": 0.2, "y": 0.5, "size": 0.04, "color": "#000000"}
+    out = str(tmp_path / "out.pdf")
+    assert api.save_edited_pdf([{"src": src, "orig_idx": 0, "rotation": 0, "textboxes": [box]},
+                                {"src": src, "orig_idx": 1, "rotation": 0}], out)["ok"]
+    doc = fitz.open(out)
+    text = doc[0].get_text()
+    assert "姓名：王小明" in text and "2026/10/01" in text
+    assert "王小明" not in doc[1].get_text()
+    doc.close()
