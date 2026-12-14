@@ -375,6 +375,54 @@ def _clean_keywords(keywords):
     return [k.strip() for k in (keywords or []) if isinstance(k, str) and k.strip()]
 
 
+PAGE_SIZES_MM = {"A3": (297, 420), "A4": (210, 297), "A5": (148, 210),
+                 "Letter": (215.9, 279.4), "Legal": (215.9, 355.6)}
+
+
+def _target_size_pt(spec):
+    """Portrait (width, height) in points for a page_size option, or None if invalid."""
+    name = spec.get("size")
+    if name == "custom":
+        try:
+            w, h = float(spec.get("width_mm")), float(spec.get("height_mm"))
+        except (TypeError, ValueError):
+            return None
+    else:
+        w, h = PAGE_SIZES_MM.get(name, (None, None))
+    if not w or not h or not (10 <= w <= 5000 and 10 <= h <= 5000):
+        return None
+    w, h = sorted((w, h))   # portrait; orientation follows each source page
+    return w * 72 / 25.4, h * 72 / 25.4
+
+
+def _resize_pages(doc, spec):
+    """Return a new document whose pages are all scaled (aspect ratio kept) and
+    centred onto the target size. Landscape pages get a landscape target.
+    fit="contain" shows the whole page; "cover" fills the page and crops the overflow.
+    Links and form fields of the old pages are not carried over."""
+    size = _target_size_pt(spec)
+    if size is None:
+        raise ValueError("頁面尺寸設定不正確")
+    cover = spec.get("fit") == "cover"
+    out = fitz.open()
+    try:
+        for i, pg in enumerate(doc):
+            w, h = pg.rect.width, pg.rect.height
+            tw, th = (size[1], size[0]) if w > h else size
+            scale = (max if cover else min)(tw / w, th / h)
+            rw, rh = w * scale, h * scale
+            x0, y0 = (tw - rw) / 2, (th - rh) / 2
+            new = out.new_page(width=tw, height=th)
+            new.show_pdf_page(fitz.Rect(x0, y0, x0 + rw, y0 + rh), doc, i)
+        toc = doc.get_toc()
+        if toc:
+            out.set_toc(toc)
+        return out
+    except Exception:
+        out.close()
+        raise
+
+
 def _redact_text(doc, keywords):
     """Permanently remove every occurrence of the keywords (text layer only) and
     paint a black box over it. Returns the number of hits."""
@@ -662,6 +710,12 @@ class API:
             redact = options.get("redact")
             if redact and _clean_keywords(redact.get("keywords")):
                 _redact_text(new_doc, redact["keywords"])
+
+            page_size = options.get("page_size")
+            if page_size:
+                resized = _resize_pages(new_doc, page_size)
+                new_doc.close()
+                new_doc = resized
 
             stamp_cache = {}
             for pg, p in zip(new_doc, pages):
@@ -1041,6 +1095,7 @@ class API:
         options : {password, compress: "none" | "medium" | "high",
                    watermark: {text, size, opacity, diagonal},
                    page_numbers: {format, position, start, skip_first, size},
+                   page_size: {size: A3|A4|A5|Letter|Legal|custom, width_mm, height_mm, fit: contain|cover},
                    redact: {keywords: [str]} (permanently removes the matching text),
                    bookmarks: [{level, title, bid}] (omit = keep source bookmarks),
                    meta_mode: "keep" | "clear" | "custom", title, author}

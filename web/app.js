@@ -459,6 +459,10 @@ async function resolveOutput(path, fromDialog, allowSource = true) {
 
 const optionsModal = document.getElementById('options-modal');
 
+document.getElementById('opt-psize-size').addEventListener('change', e => {
+  document.getElementById('opt-psize-custom').hidden = e.target.value !== 'custom';
+});
+
 // A checkbox reveals the settings block tied to it via data-for
 optionsModal.addEventListener('change', e => {
   if (e.target.type !== 'checkbox') return;
@@ -510,6 +514,17 @@ function getOutputOptions() {
       start,
       skip_first: document.getElementById('opt-pn-skip').checked,
     };
+  }
+  if (document.getElementById('opt-psize').checked) {
+    const size = document.getElementById('opt-psize-size').value;
+    opts.page_size = { size, fit: document.getElementById('opt-psize-fit').value };
+    if (size === 'custom') {
+      const w = Number(document.getElementById('opt-psize-w').value);
+      const h = Number(document.getElementById('opt-psize-h').value);
+      if (!(w >= 10 && w <= 5000 && h >= 10 && h <= 5000)) { showToast('自訂尺寸需介於 10～5000 mm！', false); return null; }
+      opts.page_size.width_mm = w;
+      opts.page_size.height_mm = h;
+    }
   }
   if (document.getElementById('opt-redact').checked) {
     const keywords = redactKeywords();
@@ -573,7 +588,7 @@ async function previewSize() {
 
 function updateOptionsBadge() {
   const opts = getOutputOptions() || {};
-  const count = [opts.password, opts.compress !== 'none', opts.watermark, opts.page_numbers, opts.redact, opts.meta_mode].filter(Boolean).length;
+  const count = [opts.password, opts.compress !== 'none', opts.watermark, opts.page_numbers, opts.page_size, opts.redact, opts.meta_mode].filter(Boolean).length;
   const badge = document.getElementById('options-badge');
   badge.textContent = count;
   badge.classList.toggle('show', count > 0);

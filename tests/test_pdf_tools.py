@@ -792,3 +792,27 @@ def test_textbox_chinese_and_multiline(api, tmp_path):
     assert "姓名：王小明" in text and "2026/10/01" in text
     assert "王小明" not in doc[1].get_text()
     doc.close()
+
+
+def test_page_size_unifies_mixed_pages(api, tmp_path):
+    src = make_pdf(tmp_path / "a.pdf", 3, landscape=(1,), toc=[[1, "Two", 2]])
+    out = str(tmp_path / "s.pdf")
+    assert api.save_edited_pdf(pages_of(src, 0, 1, 2), out,
+                               {"page_size": {"size": "A4", "fit": "contain"}})["ok"]
+    doc = fitz.open(out)
+    dims = [(round(pg.rect.width), round(pg.rect.height)) for pg in doc]
+    assert dims == [(595, 842), (842, 595), (595, 842)]
+    assert [pg.get_text().strip() for pg in doc] == ["Page 1", "Page 2", "Page 3"]
+    assert doc.get_toc()[0][1:] == ["Two", 2]
+    # text keeps its relative position (a portrait A4 source is unscaled)
+    hit = doc[0].search_for("Page 1")[0]
+    assert abs(hit.x0 - 72) < 2
+    doc.close()
+    out2 = str(tmp_path / "s2.pdf")
+    assert api.save_edited_pdf(pages_of(src, 0), out2,
+                               {"page_size": {"size": "custom", "width_mm": 100, "height_mm": 100, "fit": "cover"}})["ok"]
+    doc = fitz.open(out2)
+    assert round(doc[0].rect.width) == round(100 * 72 / 25.4)
+    doc.close()
+    assert not api.save_edited_pdf(pages_of(src, 0), str(tmp_path / "bad.pdf"),
+                                   {"page_size": {"size": "custom", "width_mm": 0, "height_mm": 5}})["ok"]

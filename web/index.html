@@ -170,6 +170,33 @@
       </section>
 
       <section class="opt-section">
+        <label class="opt-toggle"><input type="checkbox" id="opt-psize"> 統一頁面尺寸</label>
+        <div class="opt-body" data-for="opt-psize">
+          <label class="opt-inline">尺寸
+            <select id="opt-psize-size" class="opt-select">
+              <option value="A4">A4</option>
+              <option value="A3">A3</option>
+              <option value="A5">A5</option>
+              <option value="Letter">Letter</option>
+              <option value="Legal">Legal</option>
+              <option value="custom">自訂（mm）</option>
+            </select>
+          </label>
+          <span id="opt-psize-custom" hidden>
+            <input type="number" id="opt-psize-w" class="opt-input opt-num" value="210" min="10" max="5000"> ×
+            <input type="number" id="opt-psize-h" class="opt-input opt-num" value="297" min="10" max="5000"> mm
+          </span>
+          <label class="opt-inline">縮放
+            <select id="opt-psize-fit" class="opt-select">
+              <option value="contain">符合頁面（完整顯示，留白）</option>
+              <option value="cover">填滿（超出部分裁掉）</option>
+            </select>
+          </label>
+          <span class="opt-note">所有輸出頁面等比縮放並置中，橫式頁面自動用橫式。重建頁面後原有的連結與表單欄位會失效；書籤保留。</span>
+        </div>
+      </section>
+
+      <section class="opt-section">
         <label class="opt-toggle"><input type="checkbox" id="opt-redact"> 塗黑遮蓋（永久刪除敏感文字）</label>
         <div class="opt-body" data-for="opt-redact">
           <textarea id="opt-redact-words" class="opt-input opt-wide" rows="3" placeholder="每行一個關鍵字，例如身分證字號、電話"></textarea>
