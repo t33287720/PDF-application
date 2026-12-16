@@ -437,6 +437,28 @@ def test_edited_bookmarks_follow_page_order_and_deletion(api, tmp_path):
     doc.close()
 
 
+def test_filename_bookmarks_for_merged_files(api, tmp_path):
+    a = make_pdf(tmp_path / "a.pdf", 2)
+    b = make_pdf(tmp_path / "b.pdf", 2, toc=[[1, "B 內章", 2]])
+    pages = [dict(p, bid=i) for i, p in enumerate(pages_of(a, 0, 1) + pages_of(b, 0, 1), start=1)]
+    marks = [
+        {"level": 1, "title": "a", "bid": 1},
+        {"level": 1, "title": "b", "bid": 3},
+        {"level": 2, "title": "B 內章", "bid": 4},     # source bookmark nested under the file's
+    ]
+    out = str(tmp_path / "out.pdf")
+    assert api.save_edited_pdf(pages, out, {"bookmarks": marks})["ok"]
+    doc = fitz.open(out)
+    assert doc.get_toc() == [[1, "a", 1], [1, "b", 3], [2, "B 內章", 4]]
+    doc.close()
+    # drop every page of b.pdf: its bookmarks disappear with it
+    out2 = str(tmp_path / "out2.pdf")
+    assert api.save_edited_pdf(pages[:2], out2, {"bookmarks": marks})["ok"]
+    doc = fitz.open(out2)
+    assert doc.get_toc() == [[1, "a", 1]]
+    doc.close()
+
+
 def test_edited_bookmarks_empty_list_removes_all_and_none_keeps_source(api, tmp_path):
     src = make_pdf(tmp_path / "a.pdf", 2, toc=[[1, "One", 1]])
     pages = [dict(p, bid=i) for i, p in enumerate(pages_of(src, 0, 1), start=1)]

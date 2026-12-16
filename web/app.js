@@ -333,7 +333,15 @@ async function loadPdf(path, append) {
   if (append) {
     pushUndo();
     editorPages = [...editorPages, ...newPages];
-    bookmarks = [...bookmarks, ...newBookmarks];
+    if (document.getElementById('append-bookmark').checked && newPages.length) {
+      // One level-1 chapter per appended file; its own bookmarks nest beneath it
+      const title = (res.name || fileName).replace(/\.[^.\\/]+$/, '');
+      bookmarks = [...bookmarks, { level: 1, title, page: newPages[0] },
+        ...newBookmarks.map(b => ({ ...b, level: Math.min(b.level + 1, 6) }))];
+      bookmarksEdited = true;   // export the list as shown instead of the source bookmarks
+    } else {
+      bookmarks = [...bookmarks, ...newBookmarks];
+    }
     markDirty();
   } else {
     editorPages = newPages;
