@@ -423,6 +423,50 @@ def _resize_pages(doc, spec):
         raise
 
 
+def _nup_pages(doc, spec):
+    """Return a new A4 document with 2 (side by side) or 4 (2x2) source pages per sheet.
+    Each page is scaled (aspect ratio kept) and centred in its cell, so rotation and
+    crop already applied to `doc` are kept. spec: {per_sheet 2|4, orientation
+    portrait|landscape, margin (mm), border (bool)}. Links and form fields are not carried over."""
+    per = spec.get("per_sheet")
+    if per not in (2, 4):
+        raise ValueError("每張紙頁數只能是 2 或 4")
+    try:
+        margin = float(spec.get("margin", 10))
+    except (TypeError, ValueError):
+        raise ValueError("拼版邊界設定不正確")
+    if not 0 <= margin <= 50:
+        raise ValueError("拼版邊界需介於 0～50 mm")
+    margin = margin * 72 / 25.4
+    sw, sh = _target_size_pt({"size": "A4"})
+    if spec.get("orientation") == "landscape":
+        sw, sh = sh, sw
+    cols, rows = 2, per // 2
+    cw, ch = (sw - 2 * margin) / cols, (sh - 2 * margin) / rows
+    if cw <= 0 or ch <= 0:
+        raise ValueError("拼版邊界過大")
+    out = fitz.open()
+    try:
+        sheet = None
+        for i, pg in enumerate(doc):
+            slot = i % per
+            if slot == 0:
+                sheet = out.new_page(width=sw, height=sh)
+            w, h = pg.rect.width, pg.rect.height
+            scale = min(cw / w, ch / h)
+            rw, rh = w * scale, h * scale
+            cx = margin + (slot % cols) * cw + (cw - rw) / 2
+            cy = margin + (slot // cols) * ch + (ch - rh) / 2
+            rect = fitz.Rect(cx, cy, cx + rw, cy + rh)
+            sheet.show_pdf_page(rect, doc, i)
+            if spec.get("border"):
+                sheet.draw_rect(rect, color=(0.5, 0.5, 0.5), width=0.5)
+        return out
+    except Exception:
+        out.close()
+        raise
+
+
 def _redact_text(doc, keywords):
     """Permanently remove every occurrence of the keywords (text layer only) and
     paint a black box over it. Returns the number of hits."""
@@ -728,6 +772,14 @@ class API:
                     if str(box.get("text", "")).strip():
                         _add_textbox(pg, box)
                         has_textbox = True
+
+            nup = options.get("nup")
+            if nup:
+                # After stamps / text boxes (per source page), before watermark / page numbers
+                # so those stay full size on each sheet
+                laid = _nup_pages(new_doc, nup)
+                new_doc.close()
+                new_doc = laid
 
             watermark = options.get("watermark")
             if watermark and watermark.get("text"):
@@ -1095,6 +1147,7 @@ class API:
         options : {password, compress: "none" | "medium" | "high",
                    watermark: {text, size, opacity, diagonal},
                    page_numbers: {format, position, start, skip_first, size},
+                   nup: {per_sheet: 2|4, orientation: portrait|landscape, margin (mm), border},
                    page_size: {size: A3|A4|A5|Letter|Legal|custom, width_mm, height_mm, fit: contain|cover},
                    redact: {keywords: [str]} (permanently removes the matching text),
                    bookmarks: [{level, title, bid}] (omit = keep source bookmarks),

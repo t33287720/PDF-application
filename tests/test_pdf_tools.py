@@ -840,3 +840,28 @@ def test_page_size_unifies_mixed_pages(api, tmp_path):
     doc.close()
     assert not api.save_edited_pdf(pages_of(src, 0), str(tmp_path / "bad.pdf"),
                                    {"page_size": {"size": "custom", "width_mm": 0, "height_mm": 5}})["ok"]
+
+
+def test_nup_layout(api, tmp_path):
+    src = make_pdf(tmp_path / "n.pdf", 7, landscape=(1,))
+    pages = pages_of(src, 0, 1, 2, 3, 4, 5, 6)
+    out = str(tmp_path / "n4.pdf")
+    assert api.save_edited_pdf(pages, out, {"nup": {"per_sheet": 4, "orientation": "portrait", "margin": 10, "border": True},
+                                            "page_numbers": {"format": "{n}/{total}", "position": "bottom-center", "start": 1}})["ok"]
+    doc = fitz.open(out)
+    assert len(doc) == 2   # 7 pages -> 4 + 3
+    assert (round(doc[0].rect.width), round(doc[0].rect.height)) == (595, 842)
+    text = doc[0].get_text()
+    assert all(f"Page {n}" in text for n in (1, 2, 3, 4)) and "Page 5" not in text
+    assert "1/2" in text
+    # 2x2 grid: page 2 sits right of page 1, page 3 below page 1
+    r1, r2, r3 = (doc[0].search_for(f"Page {n}")[0] for n in (1, 2, 3))
+    assert r2.x0 > r1.x0 + 100 and r3.y0 > r1.y0 + 100
+    doc.close()
+    out2 = str(tmp_path / "n2.pdf")
+    assert api.save_edited_pdf(pages[:3], out2, {"nup": {"per_sheet": 2, "orientation": "landscape"}})["ok"]
+    doc = fitz.open(out2)
+    assert len(doc) == 2 and round(doc[0].rect.width) == 842
+    doc.close()
+    for bad in ({"per_sheet": 3}, {"per_sheet": 2, "margin": 99}):
+        assert not api.save_edited_pdf(pages, str(tmp_path / "bad.pdf"), {"nup": bad})["ok"]

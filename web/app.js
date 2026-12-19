@@ -534,6 +534,16 @@ function getOutputOptions() {
       opts.page_size.height_mm = h;
     }
   }
+  if (document.getElementById('opt-nup').checked) {
+    const margin = Number(document.getElementById('opt-nup-margin').value);
+    if (!(margin >= 0 && margin <= 50)) { showToast('拼版邊界需介於 0～50 mm！', false); return null; }
+    opts.nup = {
+      per_sheet:   Number(document.getElementById('opt-nup-per').value),
+      orientation: document.getElementById('opt-nup-orient').value,
+      margin,
+      border:      document.getElementById('opt-nup-border').checked,
+    };
+  }
   if (document.getElementById('opt-redact').checked) {
     const keywords = redactKeywords();
     if (!keywords.length) { showToast('請輸入要塗黑的關鍵字！', false); return null; }
@@ -596,7 +606,7 @@ async function previewSize() {
 
 function updateOptionsBadge() {
   const opts = getOutputOptions() || {};
-  const count = [opts.password, opts.compress !== 'none', opts.watermark, opts.page_numbers, opts.page_size, opts.redact, opts.meta_mode].filter(Boolean).length;
+  const count = [opts.password, opts.compress !== 'none', opts.watermark, opts.page_numbers, opts.page_size, opts.nup, opts.redact, opts.meta_mode].filter(Boolean).length;
   const badge = document.getElementById('options-badge');
   badge.textContent = count;
   badge.classList.toggle('show', count > 0);
