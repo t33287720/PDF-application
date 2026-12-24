@@ -865,3 +865,23 @@ def test_nup_layout(api, tmp_path):
     doc.close()
     for bad in ({"per_sheet": 3}, {"per_sheet": 2, "margin": 99}):
         assert not api.save_edited_pdf(pages, str(tmp_path / "bad.pdf"), {"nup": bad})["ok"]
+
+
+def test_color_mode_gray_and_bw(api, tmp_path):
+    src = make_pdf(tmp_path / "c.pdf", 1, image=True)
+    outs = {}
+    for mode in ("keep", "gray", "bw"):
+        out = str(tmp_path / f"{mode}.pdf")
+        assert api.save_edited_pdf(pages_of(src, 0), out, {"color_mode": mode})["ok"]
+        outs[mode] = out
+    for mode, n in (("keep", 3), ("gray", 1), ("bw", 1)):
+        doc = fitz.open(outs[mode])
+        xref = doc[0].get_images(full=True)[0][0]
+        assert fitz.Pixmap(doc, xref).colorspace.n == n
+        assert "Page 1" in doc[0].get_text()      # text stays selectable
+        doc.close()
+    # (200,100,50) -> gray ~130 -> white after the 50% threshold: only 0/255 remain
+    doc = fitz.open(outs["bw"])
+    pix = fitz.Pixmap(doc, doc[0].get_images(full=True)[0][0])
+    assert set(pix.samples) <= {0, 255}
+    doc.close()

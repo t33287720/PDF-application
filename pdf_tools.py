@@ -395,6 +395,35 @@ def _target_size_pt(spec):
     return w * 72 / 25.4, h * 72 / 25.4
 
 
+def _convert_colors(doc, mode):
+    """Convert every embedded image to grayscale ("gray") or to pure
+    black/white ("bw", Otsu-less fixed 50% threshold).  Images with a soft
+    mask / stencil masks and anything that cannot be decoded keep the
+    original.  Vector text is untouched."""
+    done = set()
+    host = doc[0] if len(doc) else None
+    if host is None:
+        return
+    table = bytes(255 if v >= 128 else 0 for v in range(256))
+    for xref in range(1, doc.xref_length()):
+        try:
+            if doc.xref_get_key(xref, "Subtype") != ("name", "/Image") or xref in done:
+                continue
+            if doc.xref_get_key(xref, "SMask")[0] != "null" or doc.xref_get_key(xref, "ImageMask")[1] == "true":
+                continue
+            done.add(xref)
+            pix = fitz.Pixmap(doc, xref)
+            if pix.alpha:
+                continue
+            gray = pix if pix.colorspace and pix.colorspace.n == 1 else fitz.Pixmap(fitz.csGRAY, pix)
+            if mode == "bw":
+                gray = fitz.Pixmap(fitz.csGRAY, gray.width, gray.height,
+                                   bytes(gray.samples).translate(table), False)
+            host.replace_image(xref, pixmap=gray)
+        except Exception:
+            continue   # keep the original image
+
+
 def _resize_pages(doc, spec):
     """Return a new document whose pages are all scaled (aspect ratio kept) and
     centred onto the target size. Landscape pages get a landscape target.
@@ -781,6 +810,9 @@ class API:
                 new_doc.close()
                 new_doc = laid
 
+            if options.get("color_mode") in ("gray", "bw"):
+                _convert_colors(new_doc, options["color_mode"])
+
             watermark = options.get("watermark")
             if watermark and watermark.get("text"):
                 for pg in new_doc:
@@ -1147,6 +1179,7 @@ class API:
         options : {password, compress: "none" | "medium" | "high",
                    watermark: {text, size, opacity, diagonal},
                    page_numbers: {format, position, start, skip_first, size},
+                   color_mode: "keep" | "gray" | "bw" (convert embedded images),
                    nup: {per_sheet: 2|4, orientation: portrait|landscape, margin (mm), border},
                    page_size: {size: A3|A4|A5|Letter|Legal|custom, width_mm, height_mm, fit: contain|cover},
                    redact: {keywords: [str]} (permanently removes the matching text),

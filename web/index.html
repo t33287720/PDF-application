@@ -238,6 +238,14 @@
             <option value="high">強力（96 DPI）</option>
           </select>
         </label>
+        <label class="opt-row">圖片色彩
+          <select id="opt-color" class="opt-select">
+            <option value="keep">保留彩色</option>
+            <option value="gray">灰階</option>
+            <option value="bw">黑白（無灰階）</option>
+          </select>
+        </label>
+        <span class="opt-note">只轉換內嵌圖片，文字不受影響；黑白會損失照片細節，適合文字掃描檔。與壓縮搭配可大幅縮小檔案。</span>
         <button class="btn-tool" type="button" onclick="previewSize()">預估大小</button>
         <span class="opt-note" id="opt-size-result"></span>
       </section>

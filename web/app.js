@@ -499,6 +499,8 @@ function closeOptions() {
 // Returns the options for the backend, or null (with a toast) if incomplete
 function getOutputOptions() {
   const opts = { compress: document.getElementById('opt-compress').value };
+  const colorMode = document.getElementById('opt-color').value;
+  if (colorMode !== 'keep') opts.color_mode = colorMode;
   if (document.getElementById('opt-encrypt').checked) {
     opts.password = document.getElementById('opt-password').value;
     if (!opts.password) { showToast('請輸入加密密碼！', false); return null; }
@@ -606,7 +608,7 @@ async function previewSize() {
 
 function updateOptionsBadge() {
   const opts = getOutputOptions() || {};
-  const count = [opts.password, opts.compress !== 'none', opts.watermark, opts.page_numbers, opts.page_size, opts.nup, opts.redact, opts.meta_mode].filter(Boolean).length;
+  const count = [opts.password, opts.compress !== 'none', opts.color_mode, opts.watermark, opts.page_numbers, opts.page_size, opts.nup, opts.redact, opts.meta_mode].filter(Boolean).length;
   const badge = document.getElementById('options-badge');
   badge.textContent = count;
   badge.classList.toggle('show', count > 0);
