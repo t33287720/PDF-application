@@ -818,6 +818,34 @@ def test_textbox_chinese_and_multiline(api, tmp_path):
     doc.close()
 
 
+@pytest.mark.parametrize("src_rot", [0, 90, 270])
+@pytest.mark.parametrize("kind", ["highlight", "rect", "underline"])
+def test_marks_land_at_displayed_position(api, tmp_path, src_rot, kind):
+    src = make_pdf(tmp_path / "a.pdf", 1)
+    doc = fitz.open(src)
+    doc[0].set_rotation(src_rot)
+    doc.saveIncr()
+    doc.close()
+    mark = {"kind": kind, "x0": 0.5, "y0": 0.6, "x1": 0.9, "y1": 0.7, "color": "#ff0000"}
+    out = str(tmp_path / "out.pdf")
+    assert api.save_edited_pdf([{"src": src, "orig_idx": 0, "rotation": 0, "marks": [mark]}], out)["ok"]
+    doc = fitz.open(out)
+    page = doc[0]
+    rects = [d["rect"] for d in page.get_drawings()]
+    assert rects, "mark was not drawn"
+    union = fitz.Rect(rects[0])
+    for r in rects[1:]:
+        union |= r
+    view = page.rect
+    shown = (union * page.rotation_matrix).normalize()   # back to displayed coordinates
+    assert abs(shown.x0 - 0.5 * view.width) < 3 and abs(shown.x1 - 0.9 * view.width) < 3
+    low = 0.7 * view.height
+    assert abs(shown.y1 - low) < 3
+    if kind != "underline":
+        assert abs(shown.y0 - 0.6 * view.height) < 3
+    doc.close()
+
+
 def test_page_size_unifies_mixed_pages(api, tmp_path):
     src = make_pdf(tmp_path / "a.pdf", 3, landscape=(1,), toc=[[1, "Two", 2]])
     out = str(tmp_path / "s.pdf")

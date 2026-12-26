@@ -135,6 +135,7 @@ function askPassword(msg) {
 // [{srcFile, srcName, srcOrig, origIndex, size, aspect, b64, rotation, crop, selected, deleted, blank?}]
 // crop: null or [left, top, right, bottom] in pt, relative to the page before rotation
 // stamp: null or {path, b64, x, y, width, opacity} (x, y = centre, width: fractions of the displayed page)
+// marks: [{kind: 'highlight'|'rect'|'underline', x0, y0, x1, y1, color}] (fractions of the displayed page; immutable like textboxes)
 // textboxes: [{text, x, y, size, color}] (x = left edge, y = centre of the first line, size = font size; all fractions of the displayed page width / height). Treated as immutable: replace the array, never edit it (page copies share it)
 let editorPages = [];
 let dragSrcPage = null;
@@ -154,7 +155,7 @@ const redoStack = [];
 
 function snapshot() {
   return {
-    pages: editorPages.map(p => ({ page: p, rotation: p.rotation, deleted: p.deleted, crop: p.crop, stamp: p.stamp, textboxes: p.textboxes })),
+    pages: editorPages.map(p => ({ page: p, rotation: p.rotation, deleted: p.deleted, crop: p.crop, stamp: p.stamp, textboxes: p.textboxes, marks: p.marks })),
     bookmarks: bookmarks.map(b => ({ ...b })),
     bookmarksEdited,
   };
@@ -167,6 +168,7 @@ function restoreSnapshot(snap) {
     s.page.crop     = s.crop;
     s.page.stamp    = s.stamp;
     s.page.textboxes = s.textboxes;
+    s.page.marks = s.marks;
     syncAspect(s.page);
     return s.page;
   });
@@ -321,6 +323,7 @@ async function loadPdf(path, append) {
     crop:      null,
     stamp:     null,
     textboxes: [],
+    marks:     [],
     selected:  false,
     deleted:   false,
     id:        nextPageId++,
@@ -733,7 +736,7 @@ function updateThumb(page, displayIdx, srcName) {
   const shown = page.crop ? page.cropSrc : page.b64;
   if (shown && img.getAttribute('src') !== shown) img.src = shown;
   const badge = div.querySelector('.rotation-badge');
-  badge.textContent = [page.rotation ? `↻ ${page.rotation}°` : '', page.stamp ? '🖋' : '', page.textboxes && page.textboxes.length ? '🅃' : ''].filter(Boolean).join(' ');
+  badge.textContent = [page.rotation ? `↻ ${page.rotation}°` : '', page.stamp ? '🖋' : '', page.textboxes && page.textboxes.length ? '🅃' : '', page.marks && page.marks.length ? '🖍' : ''].filter(Boolean).join(' ');
   badge.style.display = badge.textContent ? '' : 'none';
   img.alt = `第 ${displayIdx + 1} 頁`;
   div.querySelector('.thumb-num').textContent = displayIdx + 1;
@@ -847,7 +850,7 @@ function insertBlankPage() {
   if (ref && ref.rotation % 180) [w, h] = [h, w];
   const page = {
     blank: true, srcFile: null, origIndex: null, size: [w, h], aspect: w / h,
-    b64: null, rotation: 0, crop: null, stamp: null, textboxes: [], selected: false, deleted: false, id: nextPageId++,
+    b64: null, rotation: 0, crop: null, stamp: null, textboxes: [], marks: [], selected: false, deleted: false, id: nextPageId++,
   };
   applyEdit(() => {
     editorPages.splice(ref ? editorPages.indexOf(ref) + 1 : editorPages.length, 0, page);
@@ -1265,6 +1268,122 @@ function clearTextboxes() {
   showToast(`已清除 ${targets.length} 頁的文字框`, true);
 }
 
+// ── Highlights / rectangles / underlines ──────────────────────────────────────
+
+setupModal('mark-modal', closeMark);
+
+let markDraft = null;   // {x0, y0, x1, y1} while / after dragging on the preview
+
+function markTargets() {
+  const all = document.querySelector('input[name="mark-target"]:checked').value === 'all';
+  return editorPages.filter(p => !p.deleted && (all || p.selected));
+}
+
+function markEl(m, cls) {
+  const el = document.createElement('div');
+  const x0 = Math.min(m.x0, m.x1), x1 = Math.max(m.x0, m.x1);
+  const y0 = Math.min(m.y0, m.y1), y1 = Math.max(m.y0, m.y1);
+  el.className = `mk mk-${m.kind} ${cls}`;
+  el.style.left = `${x0 * 100}%`;
+  el.style.top = `${y0 * 100}%`;
+  el.style.width = `${(x1 - x0) * 100}%`;
+  el.style.height = `${(y1 - y0) * 100}%`;
+  el.style.setProperty('--mk-color', m.color);
+  return el;
+}
+
+function currentMarkKind() {
+  return document.querySelector('input[name="mark-kind"]:checked').value;
+}
+
+function updateMarkPreview() {
+  const layer = document.getElementById('mark-layer');
+  layer.textContent = '';
+  const first = markTargets()[0];
+  if (first) (first.marks || []).forEach(m => layer.appendChild(markEl(m, 'ghost')));
+  if (markDraft) {
+    layer.appendChild(markEl({ ...markDraft, kind: currentMarkKind(), color: document.getElementById('mark-color').value }, 'draft'));
+  }
+}
+
+async function refreshMarkPage() {
+  const n = markTargets().length;
+  document.getElementById('mark-summary').textContent = n
+    ? `將套用到 ${n} 頁` : '沒有可套用的頁面，請先選取頁面';
+  const first = markTargets()[0];
+  const img = document.getElementById('mark-page');
+  img.onload = updateMarkPreview;
+  img.removeAttribute('src');
+  if (first) img.src = await displayedPageImage(first);
+  updateMarkPreview();
+}
+
+function openMark() {
+  const hasSelection = editorPages.some(p => p.selected && !p.deleted);
+  document.querySelector(`input[name="mark-target"][value="${hasSelection ? 'selected' : 'all'}"]`).checked = true;
+  markDraft = null;
+  document.getElementById('mark-modal').classList.add('show');
+  refreshMarkPage();
+}
+
+function closeMark() {
+  document.getElementById('mark-modal').classList.remove('show');
+}
+
+document.querySelectorAll('input[name="mark-target"]').forEach(el => el.addEventListener('change', refreshMarkPage));
+document.querySelectorAll('input[name="mark-kind"]').forEach(el => el.addEventListener('change', updateMarkPreview));
+document.getElementById('mark-color').addEventListener('input', updateMarkPreview);
+document.querySelectorAll('.mark-swatch').forEach(b => b.addEventListener('click', () => {
+  document.getElementById('mark-color').value = b.dataset.color;
+  updateMarkPreview();
+}));
+
+(function setupMarkDrag() {
+  const stage = document.getElementById('mark-stage');
+  const img = document.getElementById('mark-page');
+  let start = null;
+  const pos = e => {
+    const r = img.getBoundingClientRect();
+    return { x: Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1), y: Math.min(Math.max((e.clientY - r.top) / r.height, 0), 1) };
+  };
+  stage.addEventListener('pointerdown', e => {
+    if (!img.getBoundingClientRect().width) return;
+    start = pos(e);
+    markDraft = { x0: start.x, y0: start.y, x1: start.x, y1: start.y };
+    stage.setPointerCapture(e.pointerId);
+    updateMarkPreview();
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!start) return;
+    const p = pos(e);
+    markDraft = { x0: start.x, y0: start.y, x1: p.x, y1: p.y };
+    updateMarkPreview();
+  });
+  const end = () => { start = null; };
+  stage.addEventListener('pointerup', end);
+  stage.addEventListener('pointercancel', end);
+})();
+
+function applyMark() {
+  const targets = markTargets();
+  if (!targets.length) { showToast('請先選取要標註的頁面！', false); return; }
+  if (!markDraft || Math.abs(markDraft.x1 - markDraft.x0) < 0.005 || Math.abs(markDraft.y1 - markDraft.y0) < 0.002) {
+    showToast('請先在預覽上拖曳畫出標註範圍', false); return;
+  }
+  const mark = { ...markDraft, kind: currentMarkKind(), color: document.getElementById('mark-color').value };
+  closeMark();
+  applyEdit(() => targets.forEach(p => { p.marks = [...(p.marks || []), { ...mark }]; }));
+  showToast(`已在 ${targets.length} 頁加上標註（Ctrl+Z 可復原）`, true);
+}
+
+function clearMarks() {
+  const targets = markTargets().filter(p => p.marks && p.marks.length);
+  closeMark();
+  if (!targets.length) { showToast('套用頁上沒有標註', false); return; }
+  applyEdit(() => targets.forEach(p => { p.marks = []; }));
+  showToast(`已清除 ${targets.length} 頁的標註`, true);
+}
+
 // ── Page preview ──────────────────────────────────────────────────────────────
 
 let previewPage = null;
@@ -1366,8 +1485,8 @@ function stampPayload(p) {
 
 function buildPageList(pagesArr) {
   return pagesArr.map(p => p.blank
-    ? { blank: true, width: p.size[0], height: p.size[1], rotation: p.rotation, bid: p.id, stamp: stampPayload(p), textboxes: p.textboxes }
-    : { src: p.srcFile, orig_idx: p.origIndex, rotation: p.rotation, crop: p.crop, bid: p.id, stamp: stampPayload(p), textboxes: p.textboxes });
+    ? { blank: true, width: p.size[0], height: p.size[1], rotation: p.rotation, bid: p.id, stamp: stampPayload(p), textboxes: p.textboxes, marks: p.marks }
+    : { src: p.srcFile, orig_idx: p.origIndex, rotation: p.rotation, crop: p.crop, bid: p.id, stamp: stampPayload(p), textboxes: p.textboxes, marks: p.marks });
 }
 
 // Output options plus the edited bookmark list (omitted until edited)

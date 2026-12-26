@@ -371,6 +371,33 @@ def _add_textbox(page, box):
             _stamp_text(page, line, fontsize, (x, y + i * fontsize * 1.25), align="left", color=color)
 
 
+MARK_KINDS = ("highlight", "rect", "underline")
+
+
+def _add_mark(page, mark):
+    """mark: {kind, x0, y0, x1, y1, color}: a highlight (translucent fill), an outlined
+    rectangle or an underline over the box, in fractions of the page as displayed
+    (after crop and rotation)."""
+    kind = mark.get("kind")
+    if kind not in MARK_KINDS:
+        return
+    view = page.rect
+    xs = sorted(min(max(float(mark[k]), 0.0), 1.0) for k in ("x0", "x1"))
+    ys = sorted(min(max(float(mark[k]), 0.0), 1.0) for k in ("y0", "y1"))
+    rect = fitz.Rect(xs[0] * view.width, ys[0] * view.height, xs[1] * view.width, ys[1] * view.height)
+    if rect.width < 1 and rect.height < 1:
+        return
+    color = _parse_color(mark.get("color"), (1, 0.92, 0))
+    m = page.derotation_matrix
+    if kind == "highlight":
+        page.draw_rect((rect * m).normalize(), color=None, fill=color, fill_opacity=0.35, overlay=True)
+    elif kind == "rect":
+        page.draw_rect((rect * m).normalize(), color=color, width=1.5, overlay=True)
+    else:
+        page.draw_line(fitz.Point(rect.x0, rect.y1) * m, fitz.Point(rect.x1, rect.y1) * m,
+                       color=color, width=1.5, overlay=True)
+
+
 def _clean_keywords(keywords):
     return [k.strip() for k in (keywords or []) if isinstance(k, str) and k.strip()]
 
@@ -802,6 +829,10 @@ class API:
                         _add_textbox(pg, box)
                         has_textbox = True
 
+            for pg, p in zip(new_doc, pages):
+                for mark in p.get("marks") or []:
+                    _add_mark(pg, mark)
+
             nup = options.get("nup")
             if nup:
                 # After stamps / text boxes (per source page), before watermark / page numbers
@@ -1174,7 +1205,7 @@ class API:
 
     def save_edited_pdf(self, pages, out, options=None):
         """
-        pages   : list of {src, orig_idx, rotation, crop?: [l, t, r, b] pt, stamp?: {path, x, y, width, opacity}, textboxes?: [{text, x, y, size, color}]} or {blank: true, width, height, rotation}
+        pages   : list of {src, orig_idx, rotation, crop?: [l, t, r, b] pt, stamp?: {path, x, y, width, opacity}, textboxes?: [{text, x, y, size, color}], marks?: [{kind: highlight|rect|underline, x0, y0, x1, y1, color}]} or {blank: true, width, height, rotation}
         out     : output path (empty = auto)
         options : {password, compress: "none" | "medium" | "high",
                    watermark: {text, size, opacity, diagonal},

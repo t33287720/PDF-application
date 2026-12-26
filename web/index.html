@@ -43,6 +43,7 @@
       <button class="btn-tool" onclick="openCrop()" title="裁掉選取頁（或全部頁）的邊緣">✂ 裁切</button>
       <button class="btn-tool" onclick="openStamp()" title="在選取頁（或全部頁）蓋上簽名或印章圖片">🖋 蓋章</button>
       <button class="btn-tool" onclick="openTextbox()" title="在選取頁（或全部頁）加上文字框，可填表單或加註記">🅃 文字框</button>
+      <button class="btn-tool" onclick="openMark()" title="在選取頁（或全部頁）畫螢光筆、矩形框或底線標記重點">🖍 標註</button>
       <button class="btn-tool danger" onclick="editorDeleteSelected()" title="刪除選取頁 (Delete)">✕ 刪除</button>
       <button class="btn-tool" onclick="openBookmarks()" title="新增、改名、刪除書籤（目錄）">🔖 書籤</button>
       <button class="btn-tool" onclick="duplicatePages()" title="複製選取頁，副本緊接在原頁之後 (Ctrl+D)">⧉ 複製頁面</button>
@@ -385,6 +386,40 @@
         <button class="btn-tool" onclick="clearTextboxes()" title="移除套用頁上所有文字框">清除文字框</button>
         <button class="btn-tool" onclick="closeTextbox()">取消</button>
         <button class="btn-primary" onclick="applyTextbox()">加入</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Highlight / rectangle / underline -->
+  <div id="mark-modal" class="modal-overlay">
+    <div class="modal-box options-box" role="dialog" aria-modal="true" aria-labelledby="mark-modal-title">
+      <h3 id="mark-modal-title">標註重點</h3>
+      <p class="opt-hint">在下方預覽上拖曳畫出範圍（以第一個套用頁為準，其他頁以相同的相對位置加上）。標註會直接寫入頁面（儲存前可用 Ctrl+Z 復原）。淡色為該頁已加的標註。</p>
+      <section class="opt-section">
+        <label class="opt-toggle"><input type="radio" name="mark-kind" value="highlight" checked> 螢光筆</label>
+        <label class="opt-toggle"><input type="radio" name="mark-kind" value="rect"> 矩形框</label>
+        <label class="opt-toggle"><input type="radio" name="mark-kind" value="underline"> 底線</label>
+      </section>
+      <section class="opt-section">
+        <label class="opt-toggle">顏色 <input type="color" id="mark-color" value="#ffe600"></label>
+        <button type="button" class="mark-swatch" data-color="#ffe600" style="background:#ffe600" aria-label="黃色"></button>
+        <button type="button" class="mark-swatch" data-color="#5fe36b" style="background:#5fe36b" aria-label="綠色"></button>
+        <button type="button" class="mark-swatch" data-color="#ff8fc7" style="background:#ff8fc7" aria-label="粉紅色"></button>
+        <button type="button" class="mark-swatch" data-color="#ff0000" style="background:#ff0000" aria-label="紅色"></button>
+      </section>
+      <section class="opt-section">
+        <label class="opt-toggle"><input type="radio" name="mark-target" value="selected" checked> 選取的頁面</label>
+        <label class="opt-toggle"><input type="radio" name="mark-target" value="all"> 全部頁面</label>
+      </section>
+      <div class="stamp-stage" id="mark-stage" style="touch-action:none">
+        <img id="mark-page" alt="頁面預覽" draggable="false">
+        <div id="mark-layer"></div>
+      </div>
+      <p class="split-summary" id="mark-summary"></p>
+      <div class="modal-btns">
+        <button class="btn-tool" onclick="clearMarks()" title="移除套用頁上所有標註">清除標註</button>
+        <button class="btn-tool" onclick="closeMark()">取消</button>
+        <button class="btn-primary" onclick="applyMark()">加入</button>
       </div>
     </div>
   </div>

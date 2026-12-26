@@ -655,3 +655,14 @@ input[type="range"]:focus-visible {
 .batch-table tr.batch-skip td { color: var(--text-muted); }
 
 .append-bm { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted, inherit); cursor: pointer; white-space: nowrap; }
+
+/* Highlight / rectangle / underline */
+.stamp-stage #mark-page { max-width: 100%; max-height: 40vh; display: block; }
+#mark-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+#mark-layer .mk { position: absolute; box-sizing: border-box; }
+#mark-layer .mk-highlight { background: var(--mk-color); opacity: 0.35; }
+#mark-layer .mk-rect { border: 2px solid var(--mk-color); }
+#mark-layer .mk-underline { border-bottom: 2px solid var(--mk-color); }
+#mark-layer .mk.ghost { opacity: 0.45; }
+#mark-layer .mk.draft { outline: 1px dashed #2f80ed; }
+.mark-swatch { width: 24px; height: 24px; border-radius: 50%; border: 1px solid #888; cursor: pointer; padding: 0; }
