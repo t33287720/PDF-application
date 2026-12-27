@@ -371,6 +371,24 @@ def test_detect_blank_pages(api, tmp_path):
     assert res == {"ok": True, "blank": [0, 2, 4]}
 
 
+def test_suggest_crop(api, tmp_path):
+    doc = fitz.open()
+    pg = doc.new_page(width=595, height=842)
+    pg.draw_rect(fitz.Rect(100, 150, 400, 600), fill=(0, 0, 0))
+    doc.new_page()   # blank: ignored
+    path = str(tmp_path / "c.pdf")
+    doc.save(path)
+    doc.close()
+    mm = 72 / 25.4
+    res = api.suggest_crop(pages_of(path, 0, 1), safety_mm=0)
+    assert res["ok"] and res["pages"] == 1
+    assert abs(res["left"] - 100 / mm) < 1.0 and abs(res["top"] - 150 / mm) < 1.0
+    assert abs(res["right"] - 195 / mm) < 1.0 and abs(res["bottom"] - 242 / mm) < 1.0
+    rot = api.suggest_crop(pages_of(path, 0, rotation=90), safety_mm=0)
+    assert abs(rot["left"] - 242 / mm) < 1.0 and abs(rot["top"] - 100 / mm) < 1.0
+    assert not api.suggest_crop(pages_of(path, 1))["ok"]
+
+
 def test_split_pdf(api, tmp_path):
     src = make_pdf(tmp_path / "a.pdf", 5)
     out_dir = tmp_path / "parts"

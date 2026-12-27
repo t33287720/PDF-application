@@ -312,6 +312,25 @@ def _apply_crop(page, margins):
     page.set_cropbox(fitz.Rect(u0 + box.x0, v0 + box.y0, u1 + box.x0, v1 + box.y0))
 
 
+def _content_bbox(page, threshold=235, scale=0.5):
+    """Margins [left, top, right, bottom] in pt between the page edges and its
+    non-white content, as the page is displayed (incl. /Rotate). None if blank."""
+    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale),
+                          colorspace=fitz.csGRAY, alpha=False)
+    w, h, data = pix.width, pix.height, pix.samples
+    cols, rows = set(), set()
+    for y in range(h):
+        row = data[y * w:(y + 1) * w]
+        if min(row) < threshold:
+            rows.add(y)
+            cols.update(x for x, v in enumerate(row) if v < threshold)
+    if not rows:
+        return None
+    view = page.rect
+    return [min(cols) / scale, min(rows) / scale,
+            view.width - (max(cols) + 1) / scale, view.height - (max(rows) + 1) / scale]
+
+
 STAMP_MAX_BYTES = 20 * 1024 * 1024   # refuse absurdly large stamp images
 
 
@@ -1134,6 +1153,25 @@ class API:
                 finally:
                     doc.close()
             return {"ok": True, "blank": blanks}
+        except Exception as e:
+            return {"ok": False, "msg": str(e)}
+
+    def suggest_crop(self, pages, safety_mm=3.0):
+        """Suggest uniform crop margins (mm, as displayed) for `pages`: the smallest
+        white margin on each side over all non-blank pages, minus a safety gap."""
+        try:
+            with self._lock:
+                doc = self._build_doc([dict(p, crop=None) for p in pages], {})
+                try:
+                    boxes = [b for b in (_content_bbox(pg) for pg in doc) if b]
+                finally:
+                    doc.close()
+            if not boxes:
+                return {"ok": False, "msg": "找不到內容，無法偵測邊界"}
+            pt = 72 / 25.4
+            margins = [max(0.0, round(min(b[i] for b in boxes) / pt - safety_mm, 1)) for i in range(4)]
+            return {"ok": True, "left": margins[0], "top": margins[1],
+                    "right": margins[2], "bottom": margins[3], "pages": len(boxes)}
         except Exception as e:
             return {"ok": False, "msg": str(e)}
 

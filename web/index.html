@@ -352,6 +352,9 @@
         <label class="opt-toggle"><input type="radio" name="crop-target" value="selected" checked> 選取的頁面</label>
         <label class="opt-toggle"><input type="radio" name="crop-target" value="all"> 全部頁面</label>
       </section>
+      <section class="opt-section">
+        <button class="btn-tool" id="crop-auto-btn" onclick="autoDetectCrop()" title="分析頁面實際內容範圍並填入四邊邊距">🔍 自動偵測白邊</button>
+      </section>
       <p class="split-summary" id="crop-summary"></p>
       <div class="modal-btns">
         <button class="btn-tool" onclick="closeCrop()">取消</button>

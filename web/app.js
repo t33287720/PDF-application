@@ -1003,6 +1003,28 @@ function closeCrop() {
 
 document.querySelectorAll('input[name="crop-target"]').forEach(el => el.addEventListener('change', updateCropSummary));
 
+// Fills the margin inputs with the detected white space of the target pages
+async function autoDetectCrop() {
+  const targets = cropTargets();
+  if (!targets.length) { showToast('請先選取要偵測的頁面！', false); return; }
+  const btn = document.getElementById('crop-auto-btn');
+  btn.disabled = true;
+  const label = btn.textContent;
+  btn.textContent = '偵測中…';
+  try {
+    const res = await pywebview.api.suggest_crop(buildPageList(targets))
+      || { ok: false, msg: '發生未知錯誤' };
+    if (!res.ok) { showToast(res.msg, false); return; }
+    for (const [side, id] of Object.entries(cropInputs)) {
+      document.getElementById(id).value = res[side];
+    }
+    showToast(`已依 ${res.pages} 頁內容填入邊距，可再微調後按「套用」`, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
 // Sets (replaces) the crop of the target pages; all zeros removes it
 function applyCrop() {
   const mm = {};
