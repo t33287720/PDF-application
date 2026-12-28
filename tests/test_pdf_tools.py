@@ -931,3 +931,49 @@ def test_color_mode_gray_and_bw(api, tmp_path):
     pix = fitz.Pixmap(doc, doc[0].get_images(full=True)[0][0])
     assert set(pix.samples) <= {0, 255}
     doc.close()
+
+
+def make_form_pdf(path):
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    specs = [
+        (fitz.PDF_WIDGET_TYPE_TEXT, "name", fitz.Rect(100, 100, 300, 130), None),
+        (fitz.PDF_WIDGET_TYPE_CHECKBOX, "agree", fitz.Rect(100, 160, 120, 180), None),
+        (fitz.PDF_WIDGET_TYPE_COMBOBOX, "city", fitz.Rect(100, 200, 300, 230), ["Taipei", "Tainan"]),
+    ]
+    for kind, name, rect, choices in specs:
+        w = fitz.Widget()
+        w.field_type, w.field_name, w.rect = kind, name, rect
+        if choices:
+            w.choice_values = choices
+        if kind == fitz.PDF_WIDGET_TYPE_TEXT:
+            w.text_fontsize = 12
+        page.add_widget(w)
+    doc.save(str(path))
+    doc.close()
+    return str(path)
+
+
+def test_form_fields_read_and_fill(api, tmp_path):
+    src = make_form_pdf(tmp_path / "form.pdf")
+    res = api.get_form_fields(src, 0)
+    assert res["ok"]
+    by = {f["name"]: f for f in res["fields"]}
+    assert set(by) == {"name", "agree", "city"}
+    assert by["name"]["type"] == "text" and by["agree"]["type"] == "checkbox"
+    assert by["city"]["choices"] == ["Taipei", "Tainan"]
+    assert abs(by["name"]["x0"] - 100 / 595) < 0.01 and abs(by["name"]["y0"] - 100 / 842) < 0.01
+
+    out = str(tmp_path / "out.pdf")
+    fields = {"name": "Alice", "agree": True, "city": "Tainan"}
+    assert api.save_edited_pdf([{"src": src, "orig_idx": 0, "rotation": 0, "fields": fields}], out)["ok"]
+    doc = fitz.open(out)
+    vals = {w.field_name: w.field_value for w in doc[0].widgets()}
+    doc.close()
+    assert vals["name"] == "Alice" and vals["city"] == "Tainan"
+    assert vals["agree"] not in ("Off", False, "")
+
+
+def test_form_fields_empty_on_plain_pdf(api, tmp_path):
+    src = make_pdf(tmp_path / "a.pdf", 1)
+    assert api.get_form_fields(src, 0) == {"ok": True, "fields": []}

@@ -666,3 +666,9 @@ input[type="range"]:focus-visible {
 #mark-layer .mk.ghost { opacity: 0.45; }
 #mark-layer .mk.draft { outline: 1px dashed #2f80ed; }
 .mark-swatch { width: 24px; height: 24px; border-radius: 50%; border: 1px solid #888; cursor: pointer; padding: 0; }
+
+/* PDF form fields */
+.stamp-stage #form-page { max-width: 100%; max-height: 55vh; display: block; }
+#form-layer { position: absolute; inset: 0; overflow: hidden; }
+#form-layer .form-field { position: absolute; box-sizing: border-box; margin: 0; padding: 0 2px; font-size: 11px; background: rgba(47, 128, 237, 0.12); border: 1px solid #2f80ed; }
+#form-layer input[type="checkbox"], #form-layer input[type="radio"] { cursor: pointer; }

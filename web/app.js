@@ -136,6 +136,7 @@ function askPassword(msg) {
 // crop: null or [left, top, right, bottom] in pt, relative to the page before rotation
 // stamp: null or {path, b64, x, y, width, opacity} (x, y = centre, width: fractions of the displayed page)
 // marks: [{kind: 'highlight'|'rect'|'underline', x0, y0, x1, y1, color}] (fractions of the displayed page; immutable like textboxes)
+// fields: {field name: string|boolean} AcroForm values filled in the form dialog (null = untouched; immutable, replace never edit)
 // textboxes: [{text, x, y, size, color}] (x = left edge, y = centre of the first line, size = font size; all fractions of the displayed page width / height). Treated as immutable: replace the array, never edit it (page copies share it)
 let editorPages = [];
 let dragSrcPage = null;
@@ -155,7 +156,7 @@ const redoStack = [];
 
 function snapshot() {
   return {
-    pages: editorPages.map(p => ({ page: p, rotation: p.rotation, deleted: p.deleted, crop: p.crop, stamp: p.stamp, textboxes: p.textboxes, marks: p.marks })),
+    pages: editorPages.map(p => ({ page: p, rotation: p.rotation, deleted: p.deleted, crop: p.crop, stamp: p.stamp, textboxes: p.textboxes, marks: p.marks, fields: p.fields })),
     bookmarks: bookmarks.map(b => ({ ...b })),
     bookmarksEdited,
   };
@@ -169,6 +170,7 @@ function restoreSnapshot(snap) {
     s.page.stamp    = s.stamp;
     s.page.textboxes = s.textboxes;
     s.page.marks = s.marks;
+    s.page.fields = s.fields;
     syncAspect(s.page);
     return s.page;
   });
@@ -324,6 +326,7 @@ async function loadPdf(path, append) {
     stamp:     null,
     textboxes: [],
     marks:     [],
+    fields:    null,
     selected:  false,
     deleted:   false,
     id:        nextPageId++,
@@ -736,7 +739,7 @@ function updateThumb(page, displayIdx, srcName) {
   const shown = page.crop ? page.cropSrc : page.b64;
   if (shown && img.getAttribute('src') !== shown) img.src = shown;
   const badge = div.querySelector('.rotation-badge');
-  badge.textContent = [page.rotation ? `↻ ${page.rotation}°` : '', page.stamp ? '🖋' : '', page.textboxes && page.textboxes.length ? '🅃' : '', page.marks && page.marks.length ? '🖍' : ''].filter(Boolean).join(' ');
+  badge.textContent = [page.rotation ? `↻ ${page.rotation}°` : '', page.stamp ? '🖋' : '', page.textboxes && page.textboxes.length ? '🅃' : '', page.marks && page.marks.length ? '🖍' : '', page.fields ? '📝' : ''].filter(Boolean).join(' ');
   badge.style.display = badge.textContent ? '' : 'none';
   img.alt = `第 ${displayIdx + 1} 頁`;
   div.querySelector('.thumb-num').textContent = displayIdx + 1;
@@ -850,7 +853,7 @@ function insertBlankPage() {
   if (ref && ref.rotation % 180) [w, h] = [h, w];
   const page = {
     blank: true, srcFile: null, origIndex: null, size: [w, h], aspect: w / h,
-    b64: null, rotation: 0, crop: null, stamp: null, textboxes: [], marks: [], selected: false, deleted: false, id: nextPageId++,
+    b64: null, rotation: 0, crop: null, stamp: null, textboxes: [], marks: [], fields: null, selected: false, deleted: false, id: nextPageId++,
   };
   applyEdit(() => {
     editorPages.splice(ref ? editorPages.indexOf(ref) + 1 : editorPages.length, 0, page);
@@ -1406,6 +1409,97 @@ function clearMarks() {
   showToast(`已清除 ${targets.length} 頁的標註`, true);
 }
 
+// ── PDF form fields (AcroForm) ────────────────────────────────────────────────
+
+setupModal('form-modal', closeForm);
+
+let formPage = null;      // editorPages entry being filled
+let formFields = [];      // fields read from the source page
+let formInputs = [];      // [{field, el}]
+
+async function openForm() {
+  const page = editorPages.find(p => p.selected && !p.deleted && !p.blank) || editorPages.find(p => !p.deleted && !p.blank);
+  if (!page) { showToast('沒有可填寫的頁面', false); return; }
+  const res = await pywebview.api.get_form_fields(page.srcFile, page.origIndex);
+  if (!res.ok) { showToast(res.msg, false); return; }
+  if (!res.fields.length) { showToast('此頁沒有可填寫的表單欄位（請選取含表單的頁面）', false); return; }
+  formPage = page;
+  formFields = res.fields;
+  const img = document.getElementById('form-page');
+  const layer = document.getElementById('form-layer');
+  layer.textContent = '';
+  img.removeAttribute('src');
+  document.getElementById('form-modal').classList.add('show');
+  document.getElementById('form-summary').textContent = `共 ${formFields.length} 個欄位（以第 ${page.origIndex + 1} 頁原始版面顯示）`;
+  const r = await pywebview.api.get_preview(page.srcFile, page.origIndex);
+  if (r.ok) img.src = r.b64;
+  buildFormInputs();
+}
+
+function buildFormInputs() {
+  const layer = document.getElementById('form-layer');
+  const saved = formPage.fields || {};
+  formInputs = formFields.map(f => {
+    const cur = f.name in saved ? saved[f.name] : f.value;
+    let el;
+    if (f.type === 'text') {
+      el = document.createElement('input');
+      el.type = 'text';
+      el.value = cur;
+    } else if (f.type === 'choice') {
+      el = document.createElement('select');
+      const opts = f.choices.includes(cur) || cur === '' ? f.choices : [...f.choices, cur];
+      ['', ...opts].forEach(c => el.appendChild(new Option(c, c)));
+      el.value = cur;
+    } else {
+      el = document.createElement('input');
+      el.type = f.type === 'radio' ? 'radio' : 'checkbox';
+      el.checked = f.type === 'radio' ? cur === f.on_state || cur === true : !!cur;
+      if (f.type === 'radio') el.name = `form-radio-${f.name}`;
+    }
+    el.className = 'form-field';
+    el.title = f.name;
+    el.style.left = `${f.x0 * 100}%`;
+    el.style.top = `${f.y0 * 100}%`;
+    el.style.width = `${(f.x1 - f.x0) * 100}%`;
+    el.style.height = `${(f.y1 - f.y0) * 100}%`;
+    layer.appendChild(el);
+    return { field: f, el };
+  });
+}
+
+function closeForm() {
+  document.getElementById('form-modal').classList.remove('show');
+  formPage = null;
+}
+
+function applyForm() {
+  if (!formPage) return;
+  const values = {};
+  const radios = {};
+  formInputs.forEach(({ field: f, el }) => {
+    if (f.type === 'radio') {
+      if (el.checked) radios[f.name] = f.on_state;
+      else if (!(f.name in radios)) radios[f.name] = '';
+    } else if (f.type === 'checkbox') {
+      values[f.name] = el.checked;
+    } else {
+      values[f.name] = el.value;
+    }
+  });
+  Object.assign(values, radios);
+  // Keep only what differs from the file, so untouched forms stay untouched
+  const changed = {};
+  formFields.forEach(f => {
+    const orig = f.type === 'radio' ? (f.value ? f.on_state : '') : f.value;
+    if (values[f.name] !== orig) changed[f.name] = values[f.name];
+  });
+  const page = formPage;
+  closeForm();
+  applyEdit(() => { page.fields = Object.keys(changed).length ? changed : null; });
+  showToast(Object.keys(changed).length ? '已記錄表單內容，儲存時寫入檔案（Ctrl+Z 可復原）' : '表單內容與原檔相同', true);
+}
+
 // ── Page preview ──────────────────────────────────────────────────────────────
 
 let previewPage = null;
@@ -1507,8 +1601,8 @@ function stampPayload(p) {
 
 function buildPageList(pagesArr) {
   return pagesArr.map(p => p.blank
-    ? { blank: true, width: p.size[0], height: p.size[1], rotation: p.rotation, bid: p.id, stamp: stampPayload(p), textboxes: p.textboxes, marks: p.marks }
-    : { src: p.srcFile, orig_idx: p.origIndex, rotation: p.rotation, crop: p.crop, bid: p.id, stamp: stampPayload(p), textboxes: p.textboxes, marks: p.marks });
+    ? { blank: true, width: p.size[0], height: p.size[1], rotation: p.rotation, bid: p.id, stamp: stampPayload(p), textboxes: p.textboxes, marks: p.marks, fields: p.fields }
+    : { src: p.srcFile, orig_idx: p.origIndex, rotation: p.rotation, crop: p.crop, bid: p.id, stamp: stampPayload(p), textboxes: p.textboxes, marks: p.marks, fields: p.fields });
 }
 
 // Output options plus the edited bookmark list (omitted until edited)

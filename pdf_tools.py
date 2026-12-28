@@ -417,6 +417,59 @@ def _add_mark(page, mark):
                        color=color, width=1.5, overlay=True)
 
 
+FORM_TYPES = {
+    fitz.PDF_WIDGET_TYPE_TEXT: "text",
+    fitz.PDF_WIDGET_TYPE_CHECKBOX: "checkbox",
+    fitz.PDF_WIDGET_TYPE_RADIOBUTTON: "radio",
+    fitz.PDF_WIDGET_TYPE_COMBOBOX: "choice",
+    fitz.PDF_WIDGET_TYPE_LISTBOX: "choice",
+}
+
+
+def _form_fields(page):
+    """Fillable AcroForm fields on a page (text, checkbox, radio, combo / list box), with
+    their boxes as fractions of the page as displayed. Signature and other types are skipped."""
+    view = page.rect
+    result = []
+    for w in page.widgets() or []:
+        kind = FORM_TYPES.get(w.field_type)
+        if not kind or not w.field_name or w.field_flags & 1:   # bit 1 = read-only
+            continue
+        r = (w.rect * page.rotation_matrix).normalize()
+        field = {"name": w.field_name, "type": kind,
+                 "x0": r.x0 / view.width, "y0": r.y0 / view.height,
+                 "x1": r.x1 / view.width, "y1": r.y1 / view.height}
+        if kind in ("checkbox", "radio"):
+            on = w.on_state()
+            field["on_state"] = on if isinstance(on, str) else "Yes"
+            field["value"] = w.field_value == on
+        else:
+            field["value"] = "" if w.field_value is None else str(w.field_value)
+        if kind == "choice":
+            field["choices"] = [str(c[0] if isinstance(c, (list, tuple)) else c) for c in (w.choice_values or [])]
+        result.append(field)
+    return result
+
+
+def _fill_form(page, values):
+    """values: {field name: str | bool}. Text / choice take a string; a checkbox a bool;
+    a radio group the on-state string of the chosen button."""
+    for w in page.widgets() or []:
+        name = w.field_name
+        if name not in values or w.field_type not in FORM_TYPES:
+            continue
+        v = values[name]
+        if w.field_type == fitz.PDF_WIDGET_TYPE_CHECKBOX:
+            on = w.on_state()
+            w.field_value = on if v else "Off"
+        elif w.field_type == fitz.PDF_WIDGET_TYPE_RADIOBUTTON:
+            on = w.on_state()
+            w.field_value = on if v == on else "Off"
+        else:
+            w.field_value = str(v)[:TEXTBOX_MAX_CHARS]
+        w.update()
+
+
 def _clean_keywords(keywords):
     return [k.strip() for k in (keywords or []) if isinstance(k, str) and k.strip()]
 
@@ -820,6 +873,9 @@ class API:
                     _apply_crop(pg, p["crop"])   # before rotating: margins are relative to the unrotated view
                 if p["rotation"]:
                     pg.set_rotation((pg.rotation + p["rotation"]) % 360)
+            for pg, p in zip(new_doc, pages):
+                if p.get("fields") and not p.get("blank"):
+                    _fill_form(pg, p["fields"])
             if toc:
                 new_doc.set_toc(toc)
             elif options.get("bookmarks") is not None:
@@ -1226,6 +1282,18 @@ class API:
         except Exception as e:
             return {"ok": False, "msg": str(e)}
 
+    def get_form_fields(self, path, index):
+        """Fillable form fields of one source page, for the form dialog."""
+        try:
+            with self._lock:
+                doc = self._open_src(path)
+                try:
+                    return {"ok": True, "fields": _form_fields(doc[index])}
+                finally:
+                    doc.close()
+        except Exception as e:
+            return {"ok": False, "msg": str(e)}
+
     def get_preview(self, path, index):
         try:
             with self._lock:
@@ -1243,7 +1311,7 @@ class API:
 
     def save_edited_pdf(self, pages, out, options=None):
         """
-        pages   : list of {src, orig_idx, rotation, crop?: [l, t, r, b] pt, stamp?: {path, x, y, width, opacity}, textboxes?: [{text, x, y, size, color}], marks?: [{kind: highlight|rect|underline, x0, y0, x1, y1, color}]} or {blank: true, width, height, rotation}
+        pages   : list of {src, orig_idx, rotation, crop?: [l, t, r, b] pt, stamp?: {path, x, y, width, opacity}, textboxes?: [{text, x, y, size, color}], marks?: [{kind: highlight|rect|underline, x0, y0, x1, y1, color}], fields?: {field name: str|bool} (AcroForm values)} or {blank: true, width, height, rotation}
         out     : output path (empty = auto)
         options : {password, compress: "none" | "medium" | "high",
                    watermark: {text, size, opacity, diagonal},

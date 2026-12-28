@@ -44,6 +44,7 @@
       <button class="btn-tool" onclick="openStamp()" title="在選取頁（或全部頁）蓋上簽名或印章圖片">🖋 蓋章</button>
       <button class="btn-tool" onclick="openTextbox()" title="在選取頁（或全部頁）加上文字框，可填表單或加註記">🅃 文字框</button>
       <button class="btn-tool" onclick="openMark()" title="在選取頁（或全部頁）畫螢光筆、矩形框或底線標記重點">🖍 標註</button>
+      <button class="btn-tool" onclick="openForm()" title="填寫選取頁上的 PDF 表單欄位（文字、勾選、下拉），儲存時寫入檔案">📝 表單</button>
       <button class="btn-tool danger" onclick="editorDeleteSelected()" title="刪除選取頁 (Delete)">✕ 刪除</button>
       <button class="btn-tool" onclick="openBookmarks()" title="新增、改名、刪除書籤（目錄）">🔖 書籤</button>
       <button class="btn-tool" onclick="duplicatePages()" title="複製選取頁，副本緊接在原頁之後 (Ctrl+D)">⧉ 複製頁面</button>
@@ -423,6 +424,23 @@
         <button class="btn-tool" onclick="clearMarks()" title="移除套用頁上所有標註">清除標註</button>
         <button class="btn-tool" onclick="closeMark()">取消</button>
         <button class="btn-primary" onclick="applyMark()">加入</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PDF form fields -->
+  <div id="form-modal" class="modal-overlay">
+    <div class="modal-box options-box" role="dialog" aria-modal="true" aria-labelledby="form-modal-title">
+      <h3 id="form-modal-title">填寫表單</h3>
+      <p class="opt-hint">直接在預覽的欄位中輸入、勾選或選擇，按「確定」後於儲存時寫入檔案，其他閱讀器仍可再編輯。僅支援文字、勾選、單選與下拉欄位；簽章欄位與 XFA 動態表單不處理。</p>
+      <div class="stamp-stage" id="form-stage">
+        <img id="form-page" alt="頁面預覽" draggable="false">
+        <div id="form-layer"></div>
+      </div>
+      <p class="split-summary" id="form-summary"></p>
+      <div class="modal-btns">
+        <button class="btn-tool" onclick="closeForm()">取消</button>
+        <button class="btn-primary" onclick="applyForm()">確定</button>
       </div>
     </div>
   </div>
