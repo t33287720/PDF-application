@@ -655,3 +655,29 @@ input[type="range"]:focus-visible {
 .batch-table tr.batch-skip td { color: var(--text-muted); }
 
 .append-bm { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted, inherit); cursor: pointer; white-space: nowrap; }
+
+/* Highlight / rectangle / underline */
+.stamp-stage #mark-page { max-width: 100%; max-height: 40vh; display: block; }
+#mark-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+#mark-layer .mk { position: absolute; box-sizing: border-box; }
+#mark-layer .mk-highlight { background: var(--mk-color); opacity: 0.35; }
+#mark-layer .mk-rect { border: 2px solid var(--mk-color); }
+#mark-layer .mk-underline { border-bottom: 2px solid var(--mk-color); }
+#mark-layer .mk.ghost { opacity: 0.45; }
+#mark-layer .mk.draft { outline: 1px dashed #2f80ed; }
+.mark-swatch { width: 24px; height: 24px; border-radius: 50%; border: 1px solid #888; cursor: pointer; padding: 0; }
+
+/* PDF form fields */
+.stamp-stage #form-page { max-width: 100%; max-height: 55vh; display: block; }
+#form-layer { position: absolute; inset: 0; overflow: hidden; }
+#form-layer .form-field { position: absolute; box-sizing: border-box; margin: 0; padding: 0 2px; font-size: 11px; background: rgba(47, 128, 237, 0.12); border: 1px solid #2f80ed; }
+#form-layer input[type="checkbox"], #form-layer input[type="radio"] { cursor: pointer; }
+
+.size-list { max-height: 300px; overflow-y: auto; margin-bottom: 14px; border: 1px solid var(--border, #ddd); border-radius: 6px; }
+.size-row { display: flex; gap: 12px; align-items: center; width: 100%; padding: 7px 10px; background: none; border: 0; border-bottom: 1px solid var(--border, #ddd); font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.size-row:last-child { border-bottom: 0; }
+.size-row:hover, .size-row:focus-visible { background: rgba(127, 127, 127, .15); }
+.size-row .size-page { width: 64px; flex: none; }
+.size-row .size-bar { flex: 1; height: 8px; border-radius: 4px; background: rgba(127, 127, 127, .2); overflow: hidden; }
+.size-row .size-bar i { display: block; height: 100%; background: var(--accent, #4a8cf7); }
+.size-row .size-val { width: 150px; flex: none; text-align: right; font-size: 12px; }

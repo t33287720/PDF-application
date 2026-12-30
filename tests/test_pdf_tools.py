@@ -371,6 +371,58 @@ def test_detect_blank_pages(api, tmp_path):
     assert res == {"ok": True, "blank": [0, 2, 4]}
 
 
+def test_analyze_size(api, tmp_path):
+    import os
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 200, 200))
+    pix.set_rect(pix.irect, (10, 200, 30))
+    big = os.urandom(200 * 200 * 3)
+    noise = fitz.Pixmap(fitz.csRGB, 200, 200, big, False)
+    doc = fitz.open()
+    p0 = doc.new_page()
+    p0.insert_image(fitz.Rect(0, 0, 100, 100), pixmap=pix)
+    p1 = doc.new_page()
+    p1.insert_image(fitz.Rect(0, 0, 100, 100), pixmap=noise)
+    p2 = doc.new_page()
+    p2.insert_text((72, 100), "text only")
+    path = str(tmp_path / "s.pdf")
+    doc.save(path, deflate=True)
+    doc.close()
+    res = api.analyze_size(pages_of(path, 0, 1, 2) + [blank()])
+    assert res["ok"] and [r["index"] for r in res["pages"]][0] == 1
+    by = {r["index"]: r for r in res["pages"]}
+    assert by[1]["image_bytes"] > by[0]["image_bytes"] > 0
+    assert by[2]["images"] == 0 and by[2]["image_bytes"] == 0
+    d2 = fitz.open()
+    q0 = d2.new_page()
+    xref = q0.insert_image(fitz.Rect(0, 0, 100, 100), pixmap=noise)
+    q1 = d2.new_page()
+    q1.insert_image(fitz.Rect(0, 0, 100, 100), xref=xref)
+    path2 = str(tmp_path / "s2.pdf")
+    d2.save(path2)
+    d2.close()
+    dup = api.analyze_size(pages_of(path2, 0, 1))
+    rows = {r["index"]: r for r in dup["pages"]}
+    assert rows[0]["image_bytes"] > 0 and rows[1]["image_bytes"] == 0 and rows[1]["shared"] == 1
+
+
+def test_suggest_crop(api, tmp_path):
+    doc = fitz.open()
+    pg = doc.new_page(width=595, height=842)
+    pg.draw_rect(fitz.Rect(100, 150, 400, 600), fill=(0, 0, 0))
+    doc.new_page()   # blank: ignored
+    path = str(tmp_path / "c.pdf")
+    doc.save(path)
+    doc.close()
+    mm = 72 / 25.4
+    res = api.suggest_crop(pages_of(path, 0, 1), safety_mm=0)
+    assert res["ok"] and res["pages"] == 1
+    assert abs(res["left"] - 100 / mm) < 1.0 and abs(res["top"] - 150 / mm) < 1.0
+    assert abs(res["right"] - 195 / mm) < 1.0 and abs(res["bottom"] - 242 / mm) < 1.0
+    rot = api.suggest_crop(pages_of(path, 0, rotation=90), safety_mm=0)
+    assert abs(rot["left"] - 242 / mm) < 1.0 and abs(rot["top"] - 100 / mm) < 1.0
+    assert not api.suggest_crop(pages_of(path, 1))["ok"]
+
+
 def test_split_pdf(api, tmp_path):
     src = make_pdf(tmp_path / "a.pdf", 5)
     out_dir = tmp_path / "parts"
@@ -818,6 +870,34 @@ def test_textbox_chinese_and_multiline(api, tmp_path):
     doc.close()
 
 
+@pytest.mark.parametrize("src_rot", [0, 90, 270])
+@pytest.mark.parametrize("kind", ["highlight", "rect", "underline"])
+def test_marks_land_at_displayed_position(api, tmp_path, src_rot, kind):
+    src = make_pdf(tmp_path / "a.pdf", 1)
+    doc = fitz.open(src)
+    doc[0].set_rotation(src_rot)
+    doc.saveIncr()
+    doc.close()
+    mark = {"kind": kind, "x0": 0.5, "y0": 0.6, "x1": 0.9, "y1": 0.7, "color": "#ff0000"}
+    out = str(tmp_path / "out.pdf")
+    assert api.save_edited_pdf([{"src": src, "orig_idx": 0, "rotation": 0, "marks": [mark]}], out)["ok"]
+    doc = fitz.open(out)
+    page = doc[0]
+    rects = [d["rect"] for d in page.get_drawings()]
+    assert rects, "mark was not drawn"
+    union = fitz.Rect(rects[0])
+    for r in rects[1:]:
+        union |= r
+    view = page.rect
+    shown = (union * page.rotation_matrix).normalize()   # back to displayed coordinates
+    assert abs(shown.x0 - 0.5 * view.width) < 3 and abs(shown.x1 - 0.9 * view.width) < 3
+    low = 0.7 * view.height
+    assert abs(shown.y1 - low) < 3
+    if kind != "underline":
+        assert abs(shown.y0 - 0.6 * view.height) < 3
+    doc.close()
+
+
 def test_page_size_unifies_mixed_pages(api, tmp_path):
     src = make_pdf(tmp_path / "a.pdf", 3, landscape=(1,), toc=[[1, "Two", 2]])
     out = str(tmp_path / "s.pdf")
@@ -885,3 +965,49 @@ def test_color_mode_gray_and_bw(api, tmp_path):
     pix = fitz.Pixmap(doc, doc[0].get_images(full=True)[0][0])
     assert set(pix.samples) <= {0, 255}
     doc.close()
+
+
+def make_form_pdf(path):
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    specs = [
+        (fitz.PDF_WIDGET_TYPE_TEXT, "name", fitz.Rect(100, 100, 300, 130), None),
+        (fitz.PDF_WIDGET_TYPE_CHECKBOX, "agree", fitz.Rect(100, 160, 120, 180), None),
+        (fitz.PDF_WIDGET_TYPE_COMBOBOX, "city", fitz.Rect(100, 200, 300, 230), ["Taipei", "Tainan"]),
+    ]
+    for kind, name, rect, choices in specs:
+        w = fitz.Widget()
+        w.field_type, w.field_name, w.rect = kind, name, rect
+        if choices:
+            w.choice_values = choices
+        if kind == fitz.PDF_WIDGET_TYPE_TEXT:
+            w.text_fontsize = 12
+        page.add_widget(w)
+    doc.save(str(path))
+    doc.close()
+    return str(path)
+
+
+def test_form_fields_read_and_fill(api, tmp_path):
+    src = make_form_pdf(tmp_path / "form.pdf")
+    res = api.get_form_fields(src, 0)
+    assert res["ok"]
+    by = {f["name"]: f for f in res["fields"]}
+    assert set(by) == {"name", "agree", "city"}
+    assert by["name"]["type"] == "text" and by["agree"]["type"] == "checkbox"
+    assert by["city"]["choices"] == ["Taipei", "Tainan"]
+    assert abs(by["name"]["x0"] - 100 / 595) < 0.01 and abs(by["name"]["y0"] - 100 / 842) < 0.01
+
+    out = str(tmp_path / "out.pdf")
+    fields = {"name": "Alice", "agree": True, "city": "Tainan"}
+    assert api.save_edited_pdf([{"src": src, "orig_idx": 0, "rotation": 0, "fields": fields}], out)["ok"]
+    doc = fitz.open(out)
+    vals = {w.field_name: w.field_value for w in doc[0].widgets()}
+    doc.close()
+    assert vals["name"] == "Alice" and vals["city"] == "Tainan"
+    assert vals["agree"] not in ("Off", False, "")
+
+
+def test_form_fields_empty_on_plain_pdf(api, tmp_path):
+    src = make_pdf(tmp_path / "a.pdf", 1)
+    assert api.get_form_fields(src, 0) == {"ok": True, "fields": []}

@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # coding: utf-8
 
+import hashlib
 import os
 import sys
 import atexit
@@ -312,6 +313,25 @@ def _apply_crop(page, margins):
     page.set_cropbox(fitz.Rect(u0 + box.x0, v0 + box.y0, u1 + box.x0, v1 + box.y0))
 
 
+def _content_bbox(page, threshold=235, scale=0.5):
+    """Margins [left, top, right, bottom] in pt between the page edges and its
+    non-white content, as the page is displayed (incl. /Rotate). None if blank."""
+    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale),
+                          colorspace=fitz.csGRAY, alpha=False)
+    w, h, data = pix.width, pix.height, pix.samples
+    cols, rows = set(), set()
+    for y in range(h):
+        row = data[y * w:(y + 1) * w]
+        if min(row) < threshold:
+            rows.add(y)
+            cols.update(x for x, v in enumerate(row) if v < threshold)
+    if not rows:
+        return None
+    view = page.rect
+    return [min(cols) / scale, min(rows) / scale,
+            view.width - (max(cols) + 1) / scale, view.height - (max(rows) + 1) / scale]
+
+
 STAMP_MAX_BYTES = 20 * 1024 * 1024   # refuse absurdly large stamp images
 
 
@@ -369,6 +389,86 @@ def _add_textbox(page, box):
     for i, line in enumerate(text.split("\n")):
         if line.strip():
             _stamp_text(page, line, fontsize, (x, y + i * fontsize * 1.25), align="left", color=color)
+
+
+MARK_KINDS = ("highlight", "rect", "underline")
+
+
+def _add_mark(page, mark):
+    """mark: {kind, x0, y0, x1, y1, color}: a highlight (translucent fill), an outlined
+    rectangle or an underline over the box, in fractions of the page as displayed
+    (after crop and rotation)."""
+    kind = mark.get("kind")
+    if kind not in MARK_KINDS:
+        return
+    view = page.rect
+    xs = sorted(min(max(float(mark[k]), 0.0), 1.0) for k in ("x0", "x1"))
+    ys = sorted(min(max(float(mark[k]), 0.0), 1.0) for k in ("y0", "y1"))
+    rect = fitz.Rect(xs[0] * view.width, ys[0] * view.height, xs[1] * view.width, ys[1] * view.height)
+    if rect.width < 1 and rect.height < 1:
+        return
+    color = _parse_color(mark.get("color"), (1, 0.92, 0))
+    m = page.derotation_matrix
+    if kind == "highlight":
+        page.draw_rect((rect * m).normalize(), color=None, fill=color, fill_opacity=0.35, overlay=True)
+    elif kind == "rect":
+        page.draw_rect((rect * m).normalize(), color=color, width=1.5, overlay=True)
+    else:
+        page.draw_line(fitz.Point(rect.x0, rect.y1) * m, fitz.Point(rect.x1, rect.y1) * m,
+                       color=color, width=1.5, overlay=True)
+
+
+FORM_TYPES = {
+    fitz.PDF_WIDGET_TYPE_TEXT: "text",
+    fitz.PDF_WIDGET_TYPE_CHECKBOX: "checkbox",
+    fitz.PDF_WIDGET_TYPE_RADIOBUTTON: "radio",
+    fitz.PDF_WIDGET_TYPE_COMBOBOX: "choice",
+    fitz.PDF_WIDGET_TYPE_LISTBOX: "choice",
+}
+
+
+def _form_fields(page):
+    """Fillable AcroForm fields on a page (text, checkbox, radio, combo / list box), with
+    their boxes as fractions of the page as displayed. Signature and other types are skipped."""
+    view = page.rect
+    result = []
+    for w in page.widgets() or []:
+        kind = FORM_TYPES.get(w.field_type)
+        if not kind or not w.field_name or w.field_flags & 1:   # bit 1 = read-only
+            continue
+        r = (w.rect * page.rotation_matrix).normalize()
+        field = {"name": w.field_name, "type": kind,
+                 "x0": r.x0 / view.width, "y0": r.y0 / view.height,
+                 "x1": r.x1 / view.width, "y1": r.y1 / view.height}
+        if kind in ("checkbox", "radio"):
+            on = w.on_state()
+            field["on_state"] = on if isinstance(on, str) else "Yes"
+            field["value"] = w.field_value == on
+        else:
+            field["value"] = "" if w.field_value is None else str(w.field_value)
+        if kind == "choice":
+            field["choices"] = [str(c[0] if isinstance(c, (list, tuple)) else c) for c in (w.choice_values or [])]
+        result.append(field)
+    return result
+
+
+def _fill_form(page, values):
+    """values: {field name: str | bool}. Text / choice take a string; a checkbox a bool;
+    a radio group the on-state string of the chosen button."""
+    for w in page.widgets() or []:
+        name = w.field_name
+        if name not in values or w.field_type not in FORM_TYPES:
+            continue
+        v = values[name]
+        if w.field_type == fitz.PDF_WIDGET_TYPE_CHECKBOX:
+            on = w.on_state()
+            w.field_value = on if v else "Off"
+        elif w.field_type == fitz.PDF_WIDGET_TYPE_RADIOBUTTON:
+            on = w.on_state()
+            w.field_value = on if v == on else "Off"
+        else:
+            w.field_value = str(v)[:TEXTBOX_MAX_CHARS]
+        w.update()
 
 
 def _clean_keywords(keywords):
@@ -774,6 +874,9 @@ class API:
                     _apply_crop(pg, p["crop"])   # before rotating: margins are relative to the unrotated view
                 if p["rotation"]:
                     pg.set_rotation((pg.rotation + p["rotation"]) % 360)
+            for pg, p in zip(new_doc, pages):
+                if p.get("fields") and not p.get("blank"):
+                    _fill_form(pg, p["fields"])
             if toc:
                 new_doc.set_toc(toc)
             elif options.get("bookmarks") is not None:
@@ -801,6 +904,10 @@ class API:
                     if str(box.get("text", "")).strip():
                         _add_textbox(pg, box)
                         has_textbox = True
+
+            for pg, p in zip(new_doc, pages):
+                for mark in p.get("marks") or []:
+                    _add_mark(pg, mark)
 
             nup = options.get("nup")
             if nup:
@@ -1106,6 +1213,67 @@ class API:
         except Exception as e:
             return {"ok": False, "msg": str(e)}
 
+    def analyze_size(self, pages):
+        """Estimate how much each page of `pages` weighs: raw size of its embedded
+        images plus its content stream. An image used by several pages is counted
+        once, on the first page that uses it (later pages list it as shared)."""
+        try:
+            with self._lock:
+                doc = self._build_doc(pages, {})
+                try:
+                    seen, rows = set(), []
+                    for i, page in enumerate(doc):
+                        img_bytes, count, shared = 0, 0, 0
+                        for img in page.get_images(full=True):
+                            count += 1
+                            try:
+                                raw = doc.xref_stream_raw(img[0]) or b""
+                            except Exception:
+                                continue
+                            # Pages are copied one by one, so identify a shared image
+                            # by its bytes (saving merges identical streams as well)
+                            key = hashlib.sha1(raw).digest()
+                            if key in seen:
+                                shared += 1
+                                continue
+                            seen.add(key)
+                            img_bytes += len(raw)
+                        content = 0
+                        for xref in page.get_contents():
+                            try:
+                                content += len(doc.xref_stream_raw(xref) or b"")
+                            except Exception:
+                                pass
+                        rows.append({"index": i, "images": count, "shared": shared,
+                                     "image_bytes": img_bytes, "content_bytes": content,
+                                     "bytes": img_bytes + content,
+                                     "size": _fmt_size(img_bytes + content)})
+                finally:
+                    doc.close()
+            rows.sort(key=lambda r: -r["bytes"])
+            return {"ok": True, "pages": rows}
+        except Exception as e:
+            return {"ok": False, "msg": str(e)}
+
+    def suggest_crop(self, pages, safety_mm=3.0):
+        """Suggest uniform crop margins (mm, as displayed) for `pages`: the smallest
+        white margin on each side over all non-blank pages, minus a safety gap."""
+        try:
+            with self._lock:
+                doc = self._build_doc([dict(p, crop=None) for p in pages], {})
+                try:
+                    boxes = [b for b in (_content_bbox(pg) for pg in doc) if b]
+                finally:
+                    doc.close()
+            if not boxes:
+                return {"ok": False, "msg": "找不到內容，無法偵測邊界"}
+            pt = 72 / 25.4
+            margins = [max(0.0, round(min(b[i] for b in boxes) / pt - safety_mm, 1)) for i in range(4)]
+            return {"ok": True, "left": margins[0], "top": margins[1],
+                    "right": margins[2], "bottom": margins[3], "pages": len(boxes)}
+        except Exception as e:
+            return {"ok": False, "msg": str(e)}
+
     def browse_image(self):
         """Pick a stamp image; returns {path, b64} (b64 for the preview) or None."""
         result = webview.windows[0].create_file_dialog(
@@ -1157,6 +1325,18 @@ class API:
         except Exception as e:
             return {"ok": False, "msg": str(e)}
 
+    def get_form_fields(self, path, index):
+        """Fillable form fields of one source page, for the form dialog."""
+        try:
+            with self._lock:
+                doc = self._open_src(path)
+                try:
+                    return {"ok": True, "fields": _form_fields(doc[index])}
+                finally:
+                    doc.close()
+        except Exception as e:
+            return {"ok": False, "msg": str(e)}
+
     def get_preview(self, path, index):
         try:
             with self._lock:
@@ -1174,7 +1354,7 @@ class API:
 
     def save_edited_pdf(self, pages, out, options=None):
         """
-        pages   : list of {src, orig_idx, rotation, crop?: [l, t, r, b] pt, stamp?: {path, x, y, width, opacity}, textboxes?: [{text, x, y, size, color}]} or {blank: true, width, height, rotation}
+        pages   : list of {src, orig_idx, rotation, crop?: [l, t, r, b] pt, stamp?: {path, x, y, width, opacity}, textboxes?: [{text, x, y, size, color}], marks?: [{kind: highlight|rect|underline, x0, y0, x1, y1, color}], fields?: {field name: str|bool} (AcroForm values)} or {blank: true, width, height, rotation}
         out     : output path (empty = auto)
         options : {password, compress: "none" | "medium" | "high",
                    watermark: {text, size, opacity, diagonal},
