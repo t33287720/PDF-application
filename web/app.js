@@ -844,6 +844,59 @@ async function detectBlankPages() {
   showToast(msg, true);
 }
 
+// Lists pages by estimated weight; clicking a row selects and scrolls to that page
+async function openSizeAnalysis() {
+  const live = editorPages.filter(p => !p.deleted);
+  if (!live.length) { showToast('沒有頁面可分析！', false); return; }
+  setStatus('分析檔案大小中…', true);
+  const res = await pywebview.api.analyze_size(buildPageList(live))
+    || { ok: false, msg: '發生未知錯誤' };
+  if (!res.ok) { setStatus(res.msg, false); showToast(res.msg, false); return; }
+  setStatus('分析完成', true);
+  const max = Math.max(1, ...res.pages.map(r => r.bytes));
+  const total = res.pages.reduce((a, r) => a + r.bytes, 0);
+  document.getElementById('size-summary').textContent =
+    `共 ${live.length} 頁，頁面資料合計約 ${fmtBytes(total)}`;
+  const list = document.getElementById('size-list');
+  list.replaceChildren();
+  res.pages.forEach(r => {
+    const row = document.createElement('button');
+    row.className = 'size-row';
+    const num = document.createElement('span');
+    num.className = 'size-page';
+    num.textContent = `第 ${r.index + 1} 頁`;
+    const bar = document.createElement('span');
+    bar.className = 'size-bar';
+    const fill = document.createElement('i');
+    fill.style.width = `${Math.round(r.bytes / max * 100)}%`;
+    bar.appendChild(fill);
+    const val = document.createElement('span');
+    val.className = 'size-val';
+    val.textContent = `約 ${fmtBytes(r.bytes)}・${r.images} 張圖` + (r.shared ? `（${r.shared} 共用）` : '');
+    row.append(num, bar, val);
+    row.onclick = () => {
+      const page = live[r.index];
+      closeSizeAnalysis();
+      editorPages.forEach(p => { p.selected = p === page; });
+      renderEditorGrid();
+      jumpToPage(page);
+    };
+    list.appendChild(row);
+  });
+  document.getElementById('size-modal').classList.add('show');
+}
+
+function closeSizeAnalysis() {
+  document.getElementById('size-modal').classList.remove('show');
+}
+setupModal('size-modal', closeSizeAnalysis);
+
+function fmtBytes(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1048576).toFixed(1)} MB`;
+}
+
 // Inserts after the last selected page (or at the end), sized like its neighbour
 function insertBlankPage() {
   const visible  = editorPages.filter(p => !p.deleted);

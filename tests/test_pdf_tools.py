@@ -371,6 +371,40 @@ def test_detect_blank_pages(api, tmp_path):
     assert res == {"ok": True, "blank": [0, 2, 4]}
 
 
+def test_analyze_size(api, tmp_path):
+    import os
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 200, 200))
+    pix.set_rect(pix.irect, (10, 200, 30))
+    big = os.urandom(200 * 200 * 3)
+    noise = fitz.Pixmap(fitz.csRGB, 200, 200, big, False)
+    doc = fitz.open()
+    p0 = doc.new_page()
+    p0.insert_image(fitz.Rect(0, 0, 100, 100), pixmap=pix)
+    p1 = doc.new_page()
+    p1.insert_image(fitz.Rect(0, 0, 100, 100), pixmap=noise)
+    p2 = doc.new_page()
+    p2.insert_text((72, 100), "text only")
+    path = str(tmp_path / "s.pdf")
+    doc.save(path, deflate=True)
+    doc.close()
+    res = api.analyze_size(pages_of(path, 0, 1, 2) + [blank()])
+    assert res["ok"] and [r["index"] for r in res["pages"]][0] == 1
+    by = {r["index"]: r for r in res["pages"]}
+    assert by[1]["image_bytes"] > by[0]["image_bytes"] > 0
+    assert by[2]["images"] == 0 and by[2]["image_bytes"] == 0
+    d2 = fitz.open()
+    q0 = d2.new_page()
+    xref = q0.insert_image(fitz.Rect(0, 0, 100, 100), pixmap=noise)
+    q1 = d2.new_page()
+    q1.insert_image(fitz.Rect(0, 0, 100, 100), xref=xref)
+    path2 = str(tmp_path / "s2.pdf")
+    d2.save(path2)
+    d2.close()
+    dup = api.analyze_size(pages_of(path2, 0, 1))
+    rows = {r["index"]: r for r in dup["pages"]}
+    assert rows[0]["image_bytes"] > 0 and rows[1]["image_bytes"] == 0 and rows[1]["shared"] == 1
+
+
 def test_suggest_crop(api, tmp_path):
     doc = fitz.open()
     pg = doc.new_page(width=595, height=842)

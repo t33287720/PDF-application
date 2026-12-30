@@ -672,3 +672,12 @@ input[type="range"]:focus-visible {
 #form-layer { position: absolute; inset: 0; overflow: hidden; }
 #form-layer .form-field { position: absolute; box-sizing: border-box; margin: 0; padding: 0 2px; font-size: 11px; background: rgba(47, 128, 237, 0.12); border: 1px solid #2f80ed; }
 #form-layer input[type="checkbox"], #form-layer input[type="radio"] { cursor: pointer; }
+
+.size-list { max-height: 300px; overflow-y: auto; margin-bottom: 14px; border: 1px solid var(--border, #ddd); border-radius: 6px; }
+.size-row { display: flex; gap: 12px; align-items: center; width: 100%; padding: 7px 10px; background: none; border: 0; border-bottom: 1px solid var(--border, #ddd); font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.size-row:last-child { border-bottom: 0; }
+.size-row:hover, .size-row:focus-visible { background: rgba(127, 127, 127, .15); }
+.size-row .size-page { width: 64px; flex: none; }
+.size-row .size-bar { flex: 1; height: 8px; border-radius: 4px; background: rgba(127, 127, 127, .2); overflow: hidden; }
+.size-row .size-bar i { display: block; height: 100%; background: var(--accent, #4a8cf7); }
+.size-row .size-val { width: 150px; flex: none; text-align: right; font-size: 12px; }

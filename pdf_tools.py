@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # coding: utf-8
 
+import hashlib
 import os
 import sys
 import atexit
@@ -1209,6 +1210,48 @@ class API:
                 finally:
                     doc.close()
             return {"ok": True, "blank": blanks}
+        except Exception as e:
+            return {"ok": False, "msg": str(e)}
+
+    def analyze_size(self, pages):
+        """Estimate how much each page of `pages` weighs: raw size of its embedded
+        images plus its content stream. An image used by several pages is counted
+        once, on the first page that uses it (later pages list it as shared)."""
+        try:
+            with self._lock:
+                doc = self._build_doc(pages, {})
+                try:
+                    seen, rows = set(), []
+                    for i, page in enumerate(doc):
+                        img_bytes, count, shared = 0, 0, 0
+                        for img in page.get_images(full=True):
+                            count += 1
+                            try:
+                                raw = doc.xref_stream_raw(img[0]) or b""
+                            except Exception:
+                                continue
+                            # Pages are copied one by one, so identify a shared image
+                            # by its bytes (saving merges identical streams as well)
+                            key = hashlib.sha1(raw).digest()
+                            if key in seen:
+                                shared += 1
+                                continue
+                            seen.add(key)
+                            img_bytes += len(raw)
+                        content = 0
+                        for xref in page.get_contents():
+                            try:
+                                content += len(doc.xref_stream_raw(xref) or b"")
+                            except Exception:
+                                pass
+                        rows.append({"index": i, "images": count, "shared": shared,
+                                     "image_bytes": img_bytes, "content_bytes": content,
+                                     "bytes": img_bytes + content,
+                                     "size": _fmt_size(img_bytes + content)})
+                finally:
+                    doc.close()
+            rows.sort(key=lambda r: -r["bytes"])
+            return {"ok": True, "pages": rows}
         except Exception as e:
             return {"ok": False, "msg": str(e)}
 
